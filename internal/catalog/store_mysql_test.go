@@ -94,6 +94,42 @@ func TestMySQLStoreUpsertAndMetadata(t *testing.T) {
 	}
 }
 
+func TestMySQLStoreSetMetadataAndDelete(t *testing.T) {
+	ctx := context.Background()
+	s := NewMySQLStore(testdb.Open(t))
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Upsert(ctx, []Song{{Hash: "h1", Title: "Old", Artist: "Someone", Genre: "pop"}, {Hash: "h2", Title: "Other"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unlike UpdateMetadata, empty values clear the field.
+	if ok, err := s.SetMetadata(ctx, "h1", "New", "", ""); err != nil || !ok {
+		t.Fatalf("SetMetadata = %v, %v", ok, err)
+	}
+	if ok, _ := s.SetMetadata(ctx, "h1", "New", "", ""); !ok {
+		t.Error("SetMetadata with unchanged values reported a missing song")
+	}
+	if ok, _ := s.SetMetadata(ctx, "nope", "T", "", ""); ok {
+		t.Error("SetMetadata reported an unknown hash as existing")
+	}
+	got, _ := s.ByHashes(ctx, []string{"h1"})
+	if song := got["h1"]; song.Title != "New" || song.Artist != "" || song.Genre != "" {
+		t.Errorf("song = %+v", song)
+	}
+
+	if ok, err := s.Delete(ctx, "h1"); err != nil || !ok {
+		t.Fatalf("Delete = %v, %v", ok, err)
+	}
+	if ok, _ := s.Delete(ctx, "h1"); ok {
+		t.Error("deleting twice reported the song as existing")
+	}
+	if n, _ := s.Count(ctx); n != 1 {
+		t.Errorf("count = %d, want 1", n)
+	}
+}
+
 func sameSet(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

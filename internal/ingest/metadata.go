@@ -38,6 +38,12 @@ func (im *Importer) ApplyMetadata(ctx context.Context) error {
 			if strings.HasSuffix(p, ".tmp") {
 				continue
 			}
+			if name == "kanta_admin" {
+				if err := im.applyEdits(ctx, p); err != nil {
+					return err
+				}
+				continue
+			}
 			if name == "genres_data" {
 				done, err := im.applyGenres(ctx, p)
 				if err != nil {

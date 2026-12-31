@@ -124,6 +124,33 @@ func (s *MemStore) UpdateMetadata(_ context.Context, hash, title, artist, genre 
 	return true, nil
 }
 
+// SetMetadata implements Store.
+func (s *MemStore) SetMetadata(_ context.Context, hash, title, artist, genre string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id, ok := s.byHash[hash]
+	if !ok {
+		return false, nil
+	}
+	song := s.songs[id]
+	song.Title, song.Artist, song.Genre = title, artist, genre
+	s.songs[id] = song
+	return true, nil
+}
+
+// Delete implements Store.
+func (s *MemStore) Delete(_ context.Context, hash string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id, ok := s.byHash[hash]
+	if !ok {
+		return false, nil
+	}
+	delete(s.byHash, hash)
+	delete(s.songs, id)
+	return true, nil
+}
+
 // Count implements Store.
 func (s *MemStore) Count(context.Context) (int64, error) {
 	s.mu.RLock()

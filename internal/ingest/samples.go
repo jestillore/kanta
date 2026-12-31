@@ -83,8 +83,10 @@ func SampleKAR(s sample) []byte {
 	words := w.Track()
 	words.Meta(0, midi.MetaTrackName, []byte("Words"))
 	words.Meta(0, midi.MetaText, []byte("@KMIDI KARAOKE FILE"))
-	words.Meta(0, midi.MetaText, []byte("@T"+s.title))
-	words.Meta(0, midi.MetaText, []byte("@TTraditional"))
+	if s.title != "" { // an untitled sample has no title headers at all, like many real files
+		words.Meta(0, midi.MetaText, []byte("@T"+s.title))
+		words.Meta(0, midi.MetaText, []byte("@TTraditional"))
+	}
 
 	melody := w.Track()
 	melody.Meta(0, midi.MetaTrackName, []byte("Melody"))
@@ -139,4 +141,9 @@ func (im *Importer) Samples(ctx context.Context) error {
 		}
 	}
 	return im.FromDir(ctx, dir)
+}
+
+// SampleFile returns one of the sample songs as a karaoke MIDI file, for tests.
+func SampleFile(i int) []byte {
+	return SampleKAR(samples[i%len(samples)])
 }

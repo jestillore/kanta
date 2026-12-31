@@ -141,7 +141,11 @@ func (s *Service) view(ctx context.Context, d *Data) (State, error) {
 
 	st := State{Code: d.Session.Code, Version: d.Session.Version, Queue: []EntryView{}}
 	for _, e := range d.Entries {
-		song := songs[e.SongID]
+		song, ok := songs[e.SongID]
+		if !ok {
+			// Deleted in the admin panel while queued; the player skips it.
+			song = catalog.Song{ID: e.SongID, Title: "Removed song"}
+		}
 		v := EntryView{
 			ID:     e.ID,
 			Singer: e.Singer,

@@ -22,7 +22,7 @@ describe("LyricsStage", () => {
   // one span per syllable, and `white-space: pre` on them keeps the spaces but
   // also forbids breaking there, so a long line ran off both sides of the screen.
   it("lets a long sung line wrap at its spaces", () => {
-    render(<LyricsStage lyrics={lyrics} timeMs={() => 1000} />);
+    render(<LyricsStage lyrics={lyrics} timeMs={() => 1000} style="rolling" />);
     const syllable = screen.getByText("heart");
     expect(syllable.className).toContain("whitespace-pre-wrap");
     expect(syllable.closest("p")?.className).toMatch(/\bwrap-break-word\b/);
@@ -32,7 +32,7 @@ describe("LyricsStage", () => {
   // stay the same element as it goes from "next" to "now" to "just sung".
   it("keeps a line's element as it moves up a slot", async () => {
     let now = 1000;
-    render(<LyricsStage lyrics={lyrics} timeMs={() => now} />);
+    render(<LyricsStage lyrics={lyrics} timeMs={() => now} style="rolling" />);
     const row = screen.getByText("Love of my life").closest("[data-row]");
     expect(row).toHaveAttribute("data-slot", "next");
 

@@ -31,7 +31,8 @@ cp .env.example .env                            # settings for every make target
 make dev-deps                                   # MySQL 8.4 + Redis in docker compose
 make build
 ./bin/kanta migrate && ./bin/kanta seed         # tables, and four public-domain sample songs
-make run                                        # app + tunnel in Docker; player at http://localhost:8080
+make run                                        # app in Docker, in the background; player at http://localhost:8080
+make tunnel                                     # put it online at https://kanta.estillore.dev
 ```
 
 `make` reads `.env` on every run; a variable set in your shell wins over `.env`. The binary itself
@@ -44,16 +45,22 @@ its `SoundFonts/` folder.
 Without `KANTA_MYSQL_DSN`, `kanta serve` uses in-memory storage loaded with the sample songs: handy
 for a quick look, but nothing survives a restart.
 
-`make run` builds the app's image and starts it with MySQL, Redis and a Cloudflare tunnel, which
-puts it on the internet at `https://kanta.estillore.dev`: phones join there, so guests don't need to
-be on your Wi-Fi, and the in-app camera scanner works (it needs https). Ctrl+C stops everything.
+`make run` builds the app's image and starts it in the background with MySQL and Redis, and waits
+until it answers. `make tunnel` starts a Cloudflare tunnel next to it, which puts it on the internet
+at `https://kanta.estillore.dev`: phones join there, so guests don't need to be on your Wi-Fi, and the
+in-app camera scanner works (it needs https).
+
+To update, pull and run `make run` again. Only the app's container is replaced; the tunnel stays
+connected, so the site is down for about a second while the new container starts, and phones
+reconnect by themselves. `make logs` follows the app and the tunnel, and `make stop` stops both
+(MySQL and Redis keep running). Everything restarts with Docker, for example after a reboot.
 
 - Put the tunnel's token in `.env` as `CLOUDFLARE_TUNNEL_TOKEN` (Cloudflare dashboard: Zero Trust,
-  Networks, Tunnels, your tunnel). `make run` refuses to start without it.
+  Networks, Tunnels, your tunnel). `make tunnel` refuses to start without it.
 - On the tunnel, add the public hostname `kanta.estillore.dev` with service `HTTP` and URL
   `app:8080` (the app's name inside docker compose).
-- The image is distroless and runs as nonroot. It mounts `data/` read-only and only serves songs;
-  imports run on the host (`make import`, `make reimport`).
+- The image is distroless and runs as nonroot. It mounts `data/` read-only, except `data/media`,
+  where the admin panel saves uploads and edits; imports run on the host (`make import`, `make reimport`).
 - Another address: set `KANTA_PUBLIC_URL` (the full URL) and `KANTA_PUBLIC_HOST` (the hostname
   alone, allowed to open WebSockets) in `.env`.
 
@@ -154,6 +161,24 @@ The dataset doesn't document the fields of its JSONL metadata files. The importe
 MD5 or file-path field and reads common title, artist and genre field names. Its log reports how many
 rows matched; if a file matches none, adjust the field names in `internal/ingest/metadata.go`.
 
+## Admin panel
+
+Set `KANTA_ADMIN_PASSWORD` in `.env` and restart Kanta, then open `/admin` (for example
+https://kanta.estillore.dev/admin). Without the password the panel is off. There you can:
+
+- **Add songs:** pick or drop `.mid`, `.midi` or `.kar` files. Each one needs timed lyrics, like the
+  importer requires. A file without a title of its own is named after the file
+  (`2nd_Floor_-_Nina.mid` becomes "2nd Floor - Nina").
+- **Edit** a song's title, artist and genre, or **delete** it with its files.
+
+Edits, deletions and file-name titles are also written to
+`data/media/meta/kanta_admin_edits.jsonl`. Imports replay that file last, so `make reimport` on
+another machine keeps them, and a full `make import` doesn't bring deleted songs back. Uploaded files
+are in `data/media/midi` like every other song, so copying `data/media` takes them along.
+
+The sign-in lasts 7 days. Changing the password signs everyone out. The site is public, so use a long
+password: wrong guesses are slowed to about one a second, but nothing else stops them.
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -167,6 +192,7 @@ rows matched; if a file matches none, adjust the field names in `internal/ingest
 | `KANTA_PUBLIC_URL` | (guessed) | Base URL in join links and QR codes |
 | `KANTA_TRUSTED_PROXIES` | (none) | Comma-separated proxy CIDRs |
 | `KANTA_ALLOWED_ORIGINS` | | Extra WebSocket origin host patterns |
+| `KANTA_ADMIN_PASSWORD` | (off) | Turns on the admin panel at `/admin` |
 | `KANTA_SESSION_TTL_HOURS` | `24` | Idle sessions are deleted after this |
 | `KANTA_DEV` | `false` | Console logs, allows localhost WebSocket origins |
 | `KANTA_DEV_PROXY` | | Serve the Vite dev server instead of the embedded app |

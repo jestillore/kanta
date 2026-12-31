@@ -73,14 +73,24 @@ export function rememberEntry(code: string, id: number) {
   write(keyMine(code), JSON.stringify([...ids].slice(-100)));
 }
 
-/** How the player shows lyrics: three rolling lines, or two lines of one size. */
+/** How the player shows lyrics: two lines of one size (the default), or three rolling lines. */
 export type LyricsStyle = "rolling" | "twoLine";
 const KEY_LYRICS_STYLE = "kanta.lyricsStyle";
+const KEY_SCORING = "kanta.scoring";
 
 export function lyricsStyle(): LyricsStyle {
-  return read(KEY_LYRICS_STYLE) === "twoLine" ? "twoLine" : "rolling";
+  return read(KEY_LYRICS_STYLE) === "rolling" ? "rolling" : "twoLine";
 }
 
 export function setLyricsStyle(style: LyricsStyle) {
   write(KEY_LYRICS_STYLE, style);
+}
+
+/** Whether the player shows a random score after each song. Off unless turned on. */
+export function scoring(): boolean {
+  return read(KEY_SCORING) === "on";
+}
+
+export function setScoring(on: boolean) {
+  write(KEY_SCORING, on ? "on" : "off");
 }

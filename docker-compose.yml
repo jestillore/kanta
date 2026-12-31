@@ -1,6 +1,8 @@
 services:
   mysql:
     image: mysql:8.4
+    # The app runs in the background (make run): its database comes back with it.
+    restart: unless-stopped
     environment:
       MYSQL_DATABASE: kanta
       MYSQL_USER: kanta
@@ -18,6 +20,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     ports: ["127.0.0.1:6379:6379"]
 
 volumes:

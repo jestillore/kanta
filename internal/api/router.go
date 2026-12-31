@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"kanta/internal/admin"
 	"kanta/internal/catalog"
 	"kanta/internal/httpx"
 	"kanta/internal/session"
@@ -15,8 +16,10 @@ import (
 
 // Deps are the services the router mounts.
 type Deps struct {
-	Catalog        *catalog.Service
-	Sessions       *session.Handlers
+	Catalog  *catalog.Service
+	Sessions *session.Handlers
+	// Admin is nil when the admin panel is off.
+	Admin          *admin.Handlers
 	Web            fs.FS
 	DevProxy       string
 	TrustedProxies []string
@@ -40,6 +43,10 @@ func NewEngine(d Deps) (*gin.Engine, error) {
 	api := r.Group("/api", httpx.NoStore(), httpx.LimitBody(httpx.MaxBody))
 	d.Catalog.Mount(api)
 	d.Sessions.Mount(api)
+	if d.Admin != nil {
+		// Its own group: uploads need a bigger body limit than the rest of /api.
+		d.Admin.Mount(r.Group("/api/admin", httpx.NoStore()))
+	}
 
 	var web gin.HandlerFunc
 	if d.DevProxy != "" {

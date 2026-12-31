@@ -38,9 +38,10 @@ const (
 )
 
 // metadataFiles are the files worth keeping for song titles and artists: the
-// dataset's, then the ones `kanta freemidis` writes. They are applied in this
-// order and later files win; the genre list only adds artists and genres.
-var metadataFiles = []string{"genres_data", "karaoke_midis_data", "lyrics_midis", "kanta_songs"}
+// dataset's, the ones `kanta freemidis` writes, then the admin panel's edits.
+// They are applied in this order and later files win; the genre list only
+// adds artists and genres.
+var metadataFiles = []string{"genres_data", "karaoke_midis_data", "lyrics_midis", "kanta_songs", "kanta_admin"}
 
 var hexName = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -159,55 +160,133 @@ func (im *Importer) entry(ctx context.Context, name string, size int64, r io.Rea
 	return nil
 }
 
+// Errors of a MIDI file that can't become a song.
+var (
+	ErrTooBig   = errors.New("file too big to be a song")
+	ErrNotMIDI  = errors.New("not a MIDI file")
+	ErrNoLyrics = errors.New("no timed lyrics")
+)
+
 func (im *Importer) midiFile(ctx context.Context, stem string, data []byte) error {
-	f, err := midi.Parse(data)
-	if err != nil {
+	song, err := im.prepare(songHash(stem, data), data)
+	switch {
+	case errors.Is(err, ErrNotMIDI):
 		im.Stats.Broken++
 		return nil
-	}
-	lyrics, ok := midi.ExtractLyrics(f)
-	if !ok || len(lyrics.Lines) < minLyricLines {
+	case errors.Is(err, ErrNoLyrics):
 		im.Stats.NoLyrics++
 		return nil
-	}
-
-	// The dataset names files by their MD5; keep that name so its metadata
-	// files can be matched. Other files get the MD5 of their content.
-	hash := strings.ToLower(stem)
-	if !hexName.MatchString(hash) {
-		sum := md5.Sum(data)
-		hash = hex.EncodeToString(sum[:])
-	}
-
-	lyricsJSON, err := json.Marshal(lyrics)
-	if err != nil {
+	case err != nil:
 		return err
 	}
-	if err := writeFile(filepath.Join(im.MediaDir, catalog.MIDIPath(hash)), data); err != nil {
-		return err
-	}
-	if err := writeFile(filepath.Join(im.MediaDir, catalog.LyricsPath(hash)), lyricsJSON); err != nil {
-		return err
-	}
-
-	title := cleanTitle(lyrics.Title)
-	if title == "" {
-		title = untitledTitle(hash)
-	}
-	im.batch = append(im.batch, catalog.Song{
-		Hash:         hash,
-		Title:        truncate(title, 255),
-		Artist:       truncate(cleanTitle(lyrics.Artist), 255),
-		DurationMs:   lyrics.DurationMs,
-		LyricsSource: lyrics.Source,
-		LyricLines:   len(lyrics.Lines),
-	})
+	im.batch = append(im.batch, song)
 	im.Stats.Imported++
 	if len(im.batch) >= batchSize {
 		return im.flush(ctx)
 	}
 	return nil
 }
+
+// songHash names a song. The dataset names files by their MD5; that name is
+// kept so its metadata files can be matched. Other files get the MD5 of their
+// content.
+func songHash(stem string, data []byte) string {
+	hash := strings.ToLower(stem)
+	if !hexName.MatchString(hash) {
+		sum := md5.Sum(data)
+		hash = hex.EncodeToString(sum[:])
+	}
+	return hash
+}
+
+// prepare checks that a MIDI file has timed lyrics, writes its MIDI and
+// lyrics files to the media directory and returns its song, not yet saved.
+func (im *Importer) prepare(hash string, data []byte) (catalog.Song, error) {
+	f, err := midi.Parse(data)
+	if err != nil {
+		return catalog.Song{}, ErrNotMIDI
+	}
+	lyrics, ok := midi.ExtractLyrics(f)
+	if !ok || len(lyrics.Lines) < minLyricLines {
+		return catalog.Song{}, ErrNoLyrics
+	}
+
+	lyricsJSON, err := json.Marshal(lyrics)
+	if err != nil {
+		return catalog.Song{}, err
+	}
+	if err := writeFile(filepath.Join(im.MediaDir, catalog.MIDIPath(hash)), data); err != nil {
+		return catalog.Song{}, err
+	}
+	if err := writeFile(filepath.Join(im.MediaDir, catalog.LyricsPath(hash)), lyricsJSON); err != nil {
+		return catalog.Song{}, err
+	}
+
+	title := cleanTitle(lyrics.Title)
+	if title == "" {
+		title = untitledTitle(hash)
+	}
+	return catalog.Song{
+		Hash:         hash,
+		Title:        truncate(title, 255),
+		Artist:       truncate(cleanTitle(lyrics.Artist), 255),
+		DurationMs:   lyrics.DurationMs,
+		LyricsSource: lyrics.Source,
+		LyricLines:   len(lyrics.Lines),
+	}, nil
+}
+
+// Add imports one uploaded MIDI file and returns its song. A file already in
+// the catalog is left as it is (its title may have been edited) and returned
+// with existed set.
+func (im *Importer) Add(ctx context.Context, name string, data []byte) (song catalog.Song, existed bool, err error) {
+	if len(data) > maxMIDISize {
+		return catalog.Song{}, false, ErrTooBig
+	}
+	base := path.Base(filepath.ToSlash(name))
+	stem := strings.TrimSuffix(base, path.Ext(base))
+	hash := songHash(stem, data)
+	found, err := im.Store.ByHashes(ctx, []string{hash})
+	if err != nil {
+		return catalog.Song{}, false, err
+	}
+	if s, ok := found[hash]; ok {
+		return s, true, nil
+	}
+	song, err = im.prepare(hash, data)
+	if err != nil {
+		return catalog.Song{}, false, err
+	}
+	if named := titleFromFileName(stem); named != "" && song.Title == untitledTitle(hash) {
+		// The file has no title of its own; its name is the best there is.
+		// It is recorded because a re-import only sees the file by its hash.
+		song.Title = named
+		if err := RecordEdit(im.MediaDir, Edit{MD5: hash, Title: named, Artist: song.Artist}); err != nil {
+			return catalog.Song{}, false, fmt.Errorf("recording title: %w", err)
+		}
+	}
+	if err := im.Store.Upsert(ctx, []catalog.Song{song}); err != nil {
+		return catalog.Song{}, false, fmt.Errorf("saving song: %w", err)
+	}
+	// Read it back for its id.
+	found, err = im.Store.ByHashes(ctx, []string{hash})
+	if err != nil {
+		return catalog.Song{}, false, err
+	}
+	return found[hash], false, nil
+}
+
+// titleFromFileName turns a file name like "2nd_Floor_-_Nina" into a title,
+// or "" when the name is a hash or junk.
+func titleFromFileName(stem string) string {
+	if hexName.MatchString(strings.ToLower(stem)) {
+		return ""
+	}
+	return truncate(cleanTitle(strings.ReplaceAll(stem, "_", " ")), 255)
+}
+
+// MaxFileSize is the largest MIDI file that can become a song.
+const MaxFileSize = maxMIDISize
 
 func (im *Importer) flush(ctx context.Context) error {
 	if len(im.batch) == 0 {

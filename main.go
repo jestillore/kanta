@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
+	"kanta/internal/admin"
 	"kanta/internal/api"
 	"kanta/internal/catalog"
 	"kanta/internal/config"
@@ -173,7 +175,18 @@ func serve(ctx context.Context, cfg config.Config) error {
 	if cfg.Dev {
 		origins = append(origins, "localhost:*", "127.0.0.1:*")
 	}
+	var adminHandlers *admin.Handlers
+	if cfg.AdminPassword != "" {
+		if len(cfg.AdminPassword) < 12 {
+			log.Warn().Msg("KANTA_ADMIN_PASSWORD is shorter than 12 characters: use a longer one, the admin panel is reachable by anyone who can open the site")
+		}
+		adminSvc := admin.NewService(st.catalog, cfg.MediaDir, cfg.AdminPassword)
+		adminHandlers = admin.NewHandlers(adminSvc, strings.HasPrefix(cfg.PublicURL, "https://"))
+	} else {
+		log.Info().Msg("KANTA_ADMIN_PASSWORD is not set: the admin panel is off")
+	}
 	engine, err := api.NewEngine(api.Deps{
+		Admin:          adminHandlers,
 		Catalog:        catalogSvc,
 		Sessions:       session.NewHandlers(sessionSvc, origins),
 		Web:            webui.FS(),

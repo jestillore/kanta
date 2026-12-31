@@ -13,7 +13,7 @@ const SLIDE_MS = 450;
 type Slot = "prev" | "current" | "next";
 
 /** Shows the lyrics in the style the host picked when starting the player. */
-export function LyricsStage({ lyrics, timeMs, style = "rolling" }: { lyrics: Lyrics; timeMs: () => number; style?: LyricsStyle }) {
+export function LyricsStage({ lyrics, timeMs, style = "twoLine" }: { lyrics: Lyrics; timeMs: () => number; style?: LyricsStyle }) {
   return style === "twoLine" ? <TwoLineStage lyrics={lyrics} timeMs={timeMs} /> : <RollingStage lyrics={lyrics} timeMs={timeMs} />;
 }
 

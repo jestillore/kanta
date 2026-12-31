@@ -9,16 +9,28 @@ import { LyricsStage } from "@/components/LyricsStage";
 import { Wordmark } from "@/components/Wordmark";
 import { Button } from "@/components/ui/button";
 import { api, ApiError, normalizeCode, type Entry, type Lyrics } from "@/lib/api";
-import { lyricsStyle, setLyricsStyle, type LyricsStyle } from "@/lib/identity";
+import { lyricsStyle, scoring, setLyricsStyle, setScoring, type LyricsStyle } from "@/lib/identity";
 import { useLiveSession } from "@/lib/live";
 import { retryWhile } from "@/lib/retry";
+import { randomScore } from "@/lib/score";
 import { EngineError, KaraokeEngine } from "@/lib/synth";
 import { cn } from "@/lib/utils";
 
 /** How long the "get ready" card shows before a song starts. */
 const INTRO_MS = 4500;
+/** How long a singer's score shows before the next song. */
+const SCORE_MS = 6000;
+/** How long the score takes to count up. */
+const COUNT_UP_MS = 1500;
 
-type Phase = { kind: "idle" } | { kind: "intro"; entry: Entry } | { kind: "singing"; entry: Entry; lyrics: Lyrics };
+type Phase =
+  | { kind: "idle" }
+  | { kind: "intro"; entry: Entry }
+  | { kind: "singing"; entry: Entry; lyrics: Lyrics }
+  | { kind: "score"; entry: Entry; value: number };
+
+/** The score of an entry sung to its end. */
+type Score = { entryId: number; value: number };
 
 /** Lyrics of the entry whose song has started; set only once audio plays. */
 type Singing = { entryId: number; lyrics: Lyrics };
@@ -117,6 +129,10 @@ function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
   const [pausedFor, setPausedFor] = useState<number | null>(null);
   const [fullscreen, setFullscreen] = useState(!!document.fullscreenElement);
   const [style, setStyle] = useState<LyricsStyle>(lyricsStyle);
+  const [scoresOn, setScoresOn] = useState(scoring);
+  const [score, setScore] = useState<Score | null>(null);
+  // Read when a song ends, from the playback callback set up when it started.
+  const scoresOnRef = useRef(scoresOn);
   const finishing = useRef<number | null>(null);
   const nowPlayingId = useRef<number | undefined>(undefined);
 
@@ -157,6 +173,19 @@ function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
     [code, apply, t],
   );
 
+  useEffect(() => {
+    scoresOnRef.current = scoresOn;
+  }, [scoresOn]);
+
+  // A song sung to its end shows its score first, when scores are on.
+  const songEnded = useCallback(
+    (entry: Entry) => {
+      if (scoresOnRef.current) setScore({ entryId: entry.id, value: randomScore() });
+      else finish(entry, false);
+    },
+    [finish],
+  );
+
   const current = state?.nowPlaying ?? null;
   const currentId = current?.id;
   // The phase follows the server: what plays is whatever it says is playing.
@@ -164,10 +193,12 @@ function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
     () =>
       !ready || !current
         ? { kind: "idle" }
-        : singing?.entryId === current.id
+        : score?.entryId === current.id
+          ? { kind: "score", entry: current, value: score.value }
+          : singing?.entryId === current.id
           ? { kind: "singing", entry: current, lyrics: singing.lyrics }
           : { kind: "intro", entry: current },
-    [ready, current, singing],
+    [ready, current, singing, score],
   );
   const paused = pausedFor !== null && pausedFor === currentId;
 
@@ -199,7 +230,7 @@ function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
       if (cancelled || finishing.current === entry.id) return;
       if (!files) return giveUp();
       try {
-        await engine.play(files[0], entry.song.title, () => finish(entry, false));
+        await engine.play(files[0], entry.song.title, () => songEnded(entry));
         setSinging({ entryId: entry.id, lyrics: files[1] });
       } catch {
         if (!cancelled) giveUp();
@@ -214,12 +245,25 @@ function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentId, ready]);
 
+  // The score shows for a while, then the night moves on.
+  const scoredEntry = phase.kind === "score" ? phase.entry : null;
+  useEffect(() => {
+    if (!scoredEntry) return;
+    const timer = setTimeout(() => finish(scoredEntry, false), SCORE_MS);
+    return () => clearTimeout(timer);
+  }, [scoredEntry, finish]);
+
   const skip = useCallback(() => {
     if (!current) return;
+    if (scoredEntry?.id === current.id) {
+      // Sung to the end already: skipping the score isn't skipping the song.
+      finish(current, false);
+      return;
+    }
     engine.stop();
     toast(t("player.skipped", { title: current.song.title }));
     finish(current, true);
-  }, [current, finish, t]);
+  }, [current, scoredEntry, finish, t]);
 
   const togglePause = useCallback(() => {
     if (phase.kind === "singing") setPausedFor(engine.togglePause() ? phase.entry.id : null);
@@ -290,6 +334,11 @@ function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
               setStyle(s);
               setLyricsStyle(s);
             }}
+            scores={scoresOn}
+            onScores={(on) => {
+              setScoresOn(on);
+              setScoring(on);
+            }}
             joinUrl={joinUrl}
             joinHost={joinHost}
             code={code}
@@ -305,6 +354,8 @@ function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
             <p className="mt-[3vh] font-display text-[3vw] font-bold">{phase.entry.song.title}</p>
             {phase.entry.song.artist && <p className="text-[1.8vw] text-haze">{t("player.by", { artist: phase.entry.song.artist })}</p>}
           </div>
+        ) : phase.kind === "score" ? (
+          <ScoreCard singer={phase.entry.singer} value={phase.value} />
         ) : (
           <LyricsStage lyrics={phase.lyrics} timeMs={timeMs} style={style} />
         )}
@@ -388,6 +439,8 @@ function StartCard({
   onStart,
   style,
   onStyle,
+  scores,
+  onScores,
   joinUrl,
   joinHost,
   code,
@@ -397,6 +450,8 @@ function StartCard({
   onStart: () => void;
   style: LyricsStyle;
   onStyle: (style: LyricsStyle) => void;
+  scores: boolean;
+  onScores: (on: boolean) => void;
   joinUrl: string;
   joinHost: string;
   code: string;
@@ -422,6 +477,27 @@ function StartCard({
             ))}
           </div>
         </fieldset>
+        <div className="mt-[2.5vh] max-w-[46vw]">
+          <label htmlFor="scores-switch" className="flex w-fit cursor-pointer items-center gap-[1vw] rounded-xl p-[0.5vw] font-display text-[1.4vw] font-bold has-focus-visible:ring-3 has-focus-visible:ring-ring">
+            <input
+              id="scores-switch"
+              type="checkbox"
+              role="switch"
+              checked={scores}
+              onChange={(e) => onScores(e.target.checked)}
+              aria-describedby="scores-hint"
+              className="peer sr-only"
+            />
+            <span
+              aria-hidden
+              className="relative h-[1.6vw] w-[2.9vw] shrink-0 rounded-full bg-curtain-2 transition-colors peer-checked:bg-marigold after:absolute after:top-[0.2vw] after:left-[0.2vw] after:size-[1.2vw] after:rounded-full after:bg-spot after:transition-transform peer-checked:after:translate-x-[1.3vw]"
+            />
+            {t("player.scores")}
+          </label>
+          <p id="scores-hint" className="pl-[4.4vw] text-[1.1vw] text-haze">
+            {t("player.scoresHint")}
+          </p>
+        </div>
         <Button size="lg" className={cn("mt-[4vh] h-auto px-[2.5vw] py-[1.6vh] text-[1.6vw] font-bold")} onClick={onStart} disabled={!!starting}>
           <Play aria-hidden className="size-[1.6vw]!" />
           {starting === "worklet" ? t("player.loadingWorklet") : starting === "soundfont" ? t("player.loadingSoundfont") : t("player.startButton")}
@@ -436,6 +512,41 @@ function StartCard({
         <QRCodeSVG value={joinUrl} size={320} marginSize={3} level="M" className="h-[30vh] w-auto rounded-2xl" title={t("player.scanToJoin")} />
         <p className="mt-2 text-[1.2vw] text-haze">{joinHost}</p>
         <p className="font-display text-[3vw] font-extrabold tracking-[0.15em] text-teal">{code}</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The singer's score after a song: the number counts up from 0, then a word
+ * of praise to match appears. Scores are random, from 85 to 100.
+ */
+function ScoreCard({ singer, value }: { singer: string; value: number }) {
+  const { t } = useTranslation();
+  const [shown, setShown] = useState(() => (matchMedia?.("(prefers-reduced-motion: reduce)").matches ? value : 0));
+  useEffect(() => {
+    const start = Date.now();
+    const timer = setInterval(() => {
+      const p = Math.min(1, (Date.now() - start) / COUNT_UP_MS);
+      // Fast at first, slowing down on the last numbers.
+      setShown((n) => Math.max(n, Math.round(value * (1 - (1 - p) ** 3))));
+      if (p >= 1) clearInterval(timer);
+    }, 30);
+    return () => clearInterval(timer);
+  }, [value]);
+  const praise = value >= 95 ? t("player.praiseTop") : value >= 90 ? t("player.praiseHigh") : t("player.praise");
+
+  return (
+    <div className="text-center">
+      <p className="sr-only" role="status">
+        {t("player.scored", { singer, score: value })}
+      </p>
+      <div aria-hidden>
+        <p className="text-[2.2vw] text-haze">{t("player.scoreFor", { singer })}</p>
+        <p data-testid="score" className="font-display text-[16vw] leading-none font-extrabold tracking-tight text-marigold tabular-nums">
+          {shown}
+        </p>
+        <p className={cn("mt-[2vh] font-display text-[4vw] font-bold text-teal transition-opacity duration-500", shown < value && "opacity-0")}>{praise}</p>
       </div>
     </div>
   );

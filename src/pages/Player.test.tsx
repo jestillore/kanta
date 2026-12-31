@@ -149,3 +149,59 @@ describe("Player", () => {
     expect(engine.stop).toHaveBeenCalled();
   });
 });
+
+describe("Player scores", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    Object.values(engine).forEach((v) => typeof v === "function" && "mockClear" in v && v.mockClear());
+    Object.values(api).forEach((f) => f.mockReset());
+    api.player.mockResolvedValue("http://192.168.1.2:8080/join/K2M9P4");
+    api.midi.mockResolvedValue(new ArrayBuffer(8));
+    api.lyrics.mockResolvedValue(lyrics);
+    api.finish.mockReturnValue(new Promise(() => {}));
+    live.value = { state: playing, connection: "live", notFound: false, apply: vi.fn() };
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    localStorage.clear();
+  });
+
+  /** Plays the current song to its end, as the synthesiser reports it. */
+  async function singToTheEnd() {
+    await renderPlayer();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    const onEnd = (engine.play.mock.calls[0] as unknown[])[2] as () => void;
+    act(onEnd);
+  }
+
+  it("shows a score from 85 to 100 before the next song when scores are on", async () => {
+    localStorage.setItem("kanta.scoring", "on");
+    await singToTheEnd();
+    expect(api.finish).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    const score = Number(screen.getByTestId("score").textContent);
+    expect(score).toBeGreaterThanOrEqual(85);
+    expect(score).toBeLessThanOrEqual(100);
+    expect(screen.getByText(`Ann scored ${score}`)).toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(api.finish).toHaveBeenCalledWith("K2M9P4", 7, false);
+  });
+
+  it("moves on at once when skipping the score", async () => {
+    localStorage.setItem("kanta.scoring", "on");
+    await singToTheEnd();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n" }));
+    });
+    // The song was sung to the end, so it isn't reported as skipped.
+    expect(api.finish).toHaveBeenCalledWith("K2M9P4", 7, false);
+  });
+
+  it("goes straight to the next song when scores are off", async () => {
+    await singToTheEnd();
+    expect(api.finish).toHaveBeenCalledWith("K2M9P4", 7, false);
+    expect(screen.queryByTestId("score")).not.toBeInTheDocument();
+  });
+});

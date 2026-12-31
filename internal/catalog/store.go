@@ -20,6 +20,11 @@ type Store interface {
 	// UpdateMetadata sets title, artist and genre of the song with this hash.
 	// Empty values leave the field unchanged. It reports whether the song exists.
 	UpdateMetadata(ctx context.Context, hash, title, artist, genre string) (bool, error)
+	// SetMetadata sets title, artist and genre of the song with this hash
+	// exactly as given, empty values included. It reports whether the song exists.
+	SetMetadata(ctx context.Context, hash, title, artist, genre string) (bool, error)
+	// Delete removes the song with this hash. It reports whether it existed.
+	Delete(ctx context.Context, hash string) (bool, error)
 	// Count returns the number of songs.
 	Count(ctx context.Context) (int64, error)
 }

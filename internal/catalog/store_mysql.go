@@ -121,6 +121,28 @@ func (s *MySQLStore) UpdateMetadata(ctx context.Context, hash, title, artist, ge
 	return n > 0, err
 }
 
+// SetMetadata implements Store.
+func (s *MySQLStore) SetMetadata(ctx context.Context, hash, title, artist, genre string) (bool, error) {
+	res := s.db.WithContext(ctx).Model(&Song{}).Where("hash = ?", hash).
+		Updates(map[string]any{"title": title, "artist": artist, "genre": genre})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	if res.RowsAffected > 0 {
+		return true, nil
+	}
+	// MySQL reports 0 affected rows when the values didn't change, so check.
+	var n int64
+	err := s.db.WithContext(ctx).Model(&Song{}).Where("hash = ?", hash).Count(&n).Error
+	return n > 0, err
+}
+
+// Delete implements Store.
+func (s *MySQLStore) Delete(ctx context.Context, hash string) (bool, error) {
+	res := s.db.WithContext(ctx).Where("hash = ?", hash).Delete(&Song{})
+	return res.RowsAffected > 0, res.Error
+}
+
 // Count implements Store.
 func (s *MySQLStore) Count(ctx context.Context) (int64, error) {
 	var n int64

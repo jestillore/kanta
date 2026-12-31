@@ -17,6 +17,7 @@ const (
 
 type fixture struct {
 	svc     *Service
+	songs   *catalog.MemStore
 	code    string
 	token   string
 	songIDs []uint64
@@ -38,7 +39,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fixture{svc: svc, code: created.Code, token: created.PlayerToken, songIDs: []uint64{1, 2, 3}}
+	return &fixture{svc: svc, songs: songs, code: created.Code, token: created.PlayerToken, songIDs: []uint64{1, 2, 3}}
 }
 
 func (f *fixture) add(t *testing.T, song uint64, singer, client string) uint64 {
@@ -250,5 +251,23 @@ func TestChangesArePublished(t *testing.T) {
 		}
 	default:
 		t.Error("no change published")
+	}
+}
+
+// A song deleted in the admin panel while it's queued still shows in the
+// queue with a title, so nobody sees a blank row; the player skips it.
+func TestDeletedSongShowsAsRemoved(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, f.songIDs[0], "Ann", alice)
+	f.add(t, f.songIDs[1], "Bob", bob)
+	if _, err := f.songs.Delete(context.Background(), "b"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := f.svc.State(context.Background(), f.code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Queue) != 1 || st.Queue[0].Song.Title != "Removed song" || st.Queue[0].Song.ID != f.songIDs[1] {
+		t.Errorf("queue = %+v", st.Queue)
 	}
 }

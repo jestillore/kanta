@@ -32,7 +32,7 @@ TEST_DSN ?= kanta:kanta@tcp(127.0.0.1:3306)/?charset=utf8mb4&parseTime=True&loc=
 # Keeps a Mac awake during long downloads and imports; nothing elsewhere.
 KEEP_AWAKE := $(shell command -v caffeinate >/dev/null 2>&1 && echo caffeinate -i)
 
-.PHONY: dev-deps web build test check run serve download download-galaxy download-freemidis import import-galaxy import-freemidis reimport
+.PHONY: dev-deps web build test check run tunnel logs stop serve download download-galaxy download-freemidis import import-galaxy import-freemidis reimport
 # Keep the markers: make would otherwise delete them as intermediate files.
 .SECONDARY: $(FREEMIDIS_DOWNLOADED)
 
@@ -62,8 +62,21 @@ check: test         ## Everything CI runs
 
 APP_COMPOSE := docker compose -f docker-compose.yml -f docker-compose.app.yml
 
-run:                 ## Build and start the app, MySQL, Redis and the Cloudflare tunnel; Ctrl+C stops them
-	$(APP_COMPOSE) up --build
+# The app and the tunnel are separate, so updating the app (make run again)
+# leaves the tunnel connected: only the app restarts, in a few seconds.
+run:                 ## Build and start the app (with MySQL and Redis) in the background; run again to update it
+	$(APP_COMPOSE) up -d --build --wait app
+	@echo "Kanta is running: http://localhost:8080 (make logs to follow it, make tunnel to put it online)"
+
+tunnel:              ## Start the Cloudflare tunnel in the background; it keeps running while the app updates
+	@test -n "$(CLOUDFLARE_TUNNEL_TOKEN)" || { echo "Set CLOUDFLARE_TUNNEL_TOKEN in .env to the token of your Cloudflare tunnel." >&2; exit 1; }
+	$(APP_COMPOSE) up -d --no-deps cloudflared
+
+logs:                ## Follow the app's and the tunnel's logs
+	$(APP_COMPOSE) logs -f app cloudflared
+
+stop:                ## Stop the app and the tunnel; MySQL and Redis keep running
+	$(APP_COMPOSE) stop cloudflared app
 
 serve: build         ## Run the server on this computer instead, with the settings from .env
 	./bin/kanta serve

@@ -1,6 +1,8 @@
 # The app and its Cloudflare tunnel, next to MySQL and Redis from
-# docker-compose.yml. `make run` starts everything:
-#   docker compose -f docker-compose.yml -f docker-compose.app.yml up --build
+# docker-compose.yml. They start separately, so the app can be updated while
+# the tunnel stays connected:
+#   make run      docker compose ... up -d --build --wait app
+#   make tunnel   docker compose ... up -d --no-deps cloudflared
 # Compose reads CLOUDFLARE_TUNNEL_TOKEN (and any override below) from .env.
 services:
   app:
@@ -14,10 +16,18 @@ services:
       KANTA_PUBLIC_URL: ${KANTA_PUBLIC_URL:-https://kanta.estillore.dev}
       # Pages served at the public address open their WebSocket from it.
       KANTA_ALLOWED_ORIGINS: ${KANTA_PUBLIC_HOST:-kanta.estillore.dev}
-    # The app only reads songs; imports run on the host (make import, make reimport).
-    volumes: ["./data:/data:ro"]
+      # Turns on the admin panel at /admin; empty leaves it off.
+      KANTA_ADMIN_PASSWORD: ${KANTA_ADMIN_PASSWORD:-}
+    # The soundfont and downloads are read-only. The media folder is writable
+    # for songs uploaded, edited or deleted in the admin panel. The app runs
+    # as uid 65532: Docker Desktop and Colima let it write your folder; on a
+    # Linux host, make data/media writable for that uid.
+    volumes:
+      - ./data:/data:ro
+      - ./data/media:/data/media
     # Only this computer, for the player: everyone else comes through the tunnel.
     ports: ["127.0.0.1:8080:8080"]
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "/app/kanta", "healthcheck"]
       interval: 5s
@@ -32,7 +42,6 @@ services:
     image: cloudflare/cloudflared:latest
     command: ["tunnel", "run"]
     environment:
-      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env to the token of your Cloudflare tunnel}
+      # Checked by make tunnel; not required here, so make run works without it.
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
     restart: unless-stopped
-    depends_on:
-      app: { condition: service_healthy }

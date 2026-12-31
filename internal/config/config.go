@@ -34,6 +34,10 @@ type Config struct {
 	// AllowedOrigins are extra WebSocket origin host patterns, e.g. "karaoke.example.com".
 	AllowedOrigins []string `env:"KANTA_ALLOWED_ORIGINS" envSeparator:","`
 
+	// AdminPassword turns on the admin panel at /admin, where songs are
+	// uploaded, edited and deleted. Unset, the panel is off.
+	AdminPassword string `env:"KANTA_ADMIN_PASSWORD"`
+
 	// SessionTTLHours removes sessions idle for longer than this.
 	SessionTTLHours int `env:"KANTA_SESSION_TTL_HOURS" envDefault:"24"`
 }
