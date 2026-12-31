@@ -31,7 +31,7 @@ cp .env.example .env                            # settings for every make target
 make dev-deps                                   # MySQL 8.4 + Redis in docker compose
 make build
 ./bin/kanta migrate && ./bin/kanta seed         # tables, and four public-domain sample songs
-make run                                        # http://localhost:8080
+make run                                        # app + tunnel in Docker; player at http://localhost:8080
 ```
 
 `make` reads `.env` on every run; a variable set in your shell wins over `.env`. The binary itself
@@ -44,26 +44,34 @@ its `SoundFonts/` folder.
 Without `KANTA_MYSQL_DSN`, `kanta serve` uses in-memory storage loaded with the sample songs: handy
 for a quick look, but nothing survives a restart.
 
-To run the app itself in Docker too (the image is distroless and runs as nonroot), give it this
-computer's LAN address, which the container can't see:
+`make run` builds the app's image and starts it with MySQL, Redis and a Cloudflare tunnel, which
+puts it on the internet at `https://kanta.estillore.dev`: phones join there, so guests don't need to
+be on your Wi-Fi, and the in-app camera scanner works (it needs https). Ctrl+C stops everything.
 
-```sh
-KANTA_PUBLIC_URL=http://192.168.1.20:8080 \
-  docker compose -f docker-compose.yml -f docker-compose.app.yml up --build
-```
+- Put the tunnel's token in `.env` as `CLOUDFLARE_TUNNEL_TOKEN` (Cloudflare dashboard: Zero Trust,
+  Networks, Tunnels, your tunnel). `make run` refuses to start without it.
+- On the tunnel, add the public hostname `kanta.estillore.dev` with service `HTTP` and URL
+  `app:8080` (the app's name inside docker compose).
+- The image is distroless and runs as nonroot. It mounts `data/` read-only and only serves songs;
+  imports run on the host (`make import`, `make reimport`).
+- Another address: set `KANTA_PUBLIC_URL` (the full URL) and `KANTA_PUBLIC_HOST` (the hostname
+  alone, allowed to open WebSockets) in `.env`.
+
+`make serve` runs the server on this computer instead, without Docker or the tunnel, with the
+settings from `.env`; phones then join over the LAN.
 
 MySQL and Redis listen on 127.0.0.1 only, because guests' phones share the network.
 
-For frontend work, run `npm run dev` (Vite on :5173, proxying `/api` to :8080) next to the Go
-server.
+For frontend work, run `npm run dev` (Vite on :5173, proxying `/api` to :8080) next to
+`make serve`.
 
 ### Things browsers insist on
 
 - **Open the player at `http://localhost:8080`** on the computer itself (or over https). Browsers only
   allow the audio worklet on secure pages, and localhost counts as secure.
-- Phones join over plain http on the LAN. That works for everything except the in-app camera scanner,
-  which needs https; the phone's own camera app scans the QR code fine. The QR code uses this
-  computer's LAN address automatically, or `KANTA_PUBLIC_URL` when set.
+- With `make serve`, phones join over plain http on the LAN. That works for everything except the
+  in-app camera scanner, which needs https; the phone's own camera app scans the QR code fine. The
+  QR code uses this computer's LAN address automatically, or `KANTA_PUBLIC_URL` when set.
 
 ## Import the dataset
 

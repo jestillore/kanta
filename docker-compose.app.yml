@@ -1,6 +1,7 @@
-# The app in a container, next to MySQL and Redis from docker-compose.yml:
-#   KANTA_PUBLIC_URL=http://192.168.1.20:8080 \
-#     docker compose -f docker-compose.yml -f docker-compose.app.yml up --build
+# The app and its Cloudflare tunnel, next to MySQL and Redis from
+# docker-compose.yml. `make run` starts everything:
+#   docker compose -f docker-compose.yml -f docker-compose.app.yml up --build
+# Compose reads CLOUDFLARE_TUNNEL_TOKEN (and any override below) from .env.
 services:
   app:
     build: .
@@ -9,12 +10,29 @@ services:
       KANTA_REDIS_ADDR: "redis:6379"
       KANTA_MEDIA_DIR: /data/media
       KANTA_SOUNDFONT: /data/soundfont.sf2
-      # Inside a container the server can't see this computer's LAN address,
-      # so join links and the QR code need it spelled out.
-      KANTA_PUBLIC_URL: ${KANTA_PUBLIC_URL:?set KANTA_PUBLIC_URL to http://<this computer's LAN IP>:8080}
-    volumes: ["./data:/data"]
-    ports: ["8080:8080"]
+      # Phones join through the tunnel: the QR code and join links use this.
+      KANTA_PUBLIC_URL: ${KANTA_PUBLIC_URL:-https://kanta.estillore.dev}
+      # Pages served at the public address open their WebSocket from it.
+      KANTA_ALLOWED_ORIGINS: ${KANTA_PUBLIC_HOST:-kanta.estillore.dev}
+    # The app only reads songs; imports run on the host (make import, make reimport).
+    volumes: ["./data:/data:ro"]
+    # Only this computer, for the player: everyone else comes through the tunnel.
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      test: ["CMD", "/app/kanta", "healthcheck"]
+      interval: 5s
+      retries: 20
     depends_on:
       mysql: { condition: service_healthy }
       redis: { condition: service_started }
 
+  # The public hostname and where it points (http://app:8080) are set on the
+  # tunnel in the Cloudflare dashboard; the token ties this container to it.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env to the token of your Cloudflare tunnel}
+    restart: unless-stopped
+    depends_on:
+      app: { condition: service_healthy }

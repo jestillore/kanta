@@ -4,3 +4,8 @@ internal/webui/dist/*
 !internal/webui/dist/.gitkeep
 .git
 *.log
+# Local settings and secrets (the tunnel token) never go into an image or its build cache.
+.env
+bin
+import.done
+coverage.out
