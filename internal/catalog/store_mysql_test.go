@@ -84,6 +84,14 @@ func TestMySQLStoreUpsertAndMetadata(t *testing.T) {
 	if len(songs) != 1 || songs[0].Title != "New" || songs[0].Artist != "Artist" || songs[0].Genre != "pop" {
 		t.Errorf("songs = %+v", songs)
 	}
+
+	byHash, err := s.ByHashes(ctx, []string{"h1", "nope"})
+	if err != nil || len(byHash) != 1 || byHash["h1"].Title != "New" {
+		t.Errorf("ByHashes = %+v, %v", byHash, err)
+	}
+	if none, err := s.ByHashes(ctx, nil); err != nil || len(none) != 0 {
+		t.Errorf("ByHashes(nil) = %+v, %v", none, err)
+	}
 }
 
 func sameSet(a, b []string) bool {

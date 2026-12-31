@@ -45,8 +45,6 @@ func ExtractLyrics(f *File) (*Lyrics, bool) {
 	textTrack, textCount := busiestTrack(f, MetaText, true)
 
 	l := &Lyrics{DurationMs: f.DurationMs()}
-	readKARHeaders(f, l)
-
 	var events []MetaEvent
 	switch {
 	case lyricCount >= minEvents:
@@ -59,14 +57,34 @@ func ExtractLyrics(f *File) (*Lyrics, bool) {
 		return nil, false
 	}
 
-	l.Lines = buildLines(f, events)
+	decode := textDecoder(titleAndLyricTexts(f, events))
+	readKARHeaders(f, l, decode)
+	l.Lines = buildLines(f, events, decode)
 	if len(l.Lines) == 0 {
 		return nil, false
 	}
 	if l.Title == "" {
-		l.Title = trackName(f)
+		l.Title = trackName(f, decode)
 	}
 	return l, true
+}
+
+// titleAndLyricTexts returns the raw texts ExtractLyrics decodes: the KAR
+// headers, the first track's name and the lyric events.
+func titleAndLyricTexts(f *File, events []MetaEvent) [][]byte {
+	var texts [][]byte
+	for _, e := range f.Meta {
+		switch {
+		case e.Type == MetaText && isKARHeader(e.Data):
+			texts = append(texts, beforeNUL(e.Data))
+		case e.Type == MetaTrackName && e.Track == 0:
+			texts = append(texts, beforeNUL(e.Data))
+		}
+	}
+	for _, e := range events {
+		texts = append(texts, e.Data)
+	}
+	return texts
 }
 
 func busiestTrack(f *File, typ byte, skipHeaders bool) (int, int) {
@@ -101,13 +119,13 @@ func isKARHeader(b []byte) bool {
 
 // readKARHeaders reads "@T" lines: the first is the title, the second
 // usually the artist.
-func readKARHeaders(f *File, l *Lyrics) {
+func readKARHeaders(f *File, l *Lyrics, decode decoder) {
 	var titles []string
 	for _, e := range f.Meta {
 		if e.Type != MetaText || len(e.Data) < 2 || e.Data[0] != '@' || e.Data[1] != 'T' {
 			continue
 		}
-		if s := strings.TrimSpace(decodeText(e.Data[2:])); s != "" {
+		if s := titleText(e.Data[2:], decode); s != "" {
 			titles = append(titles, s)
 		}
 	}
@@ -119,10 +137,10 @@ func readKARHeaders(f *File, l *Lyrics) {
 	}
 }
 
-func trackName(f *File) string {
+func trackName(f *File, decode decoder) string {
 	for _, e := range f.Meta {
 		if e.Type == MetaTrackName && e.Track == 0 {
-			return strings.TrimSpace(decodeText(e.Data))
+			return titleText(e.Data, decode)
 		}
 	}
 	return ""
@@ -160,11 +178,11 @@ func (b *lineBuilder) add(s Syllable) {
 	b.chars += utf8.RuneCountInString(s.Text)
 }
 
-func buildLines(f *File, events []MetaEvent) []Line {
+func buildLines(f *File, events []MetaEvent, decode decoder) []Line {
 	b := &lineBuilder{}
 	var lastMs int64 = -1
 	for _, e := range events {
-		text := strings.ReplaceAll(decodeText(e.Data), "\x00", "")
+		text := strings.ReplaceAll(decode(e.Data), "\x00", "")
 		ms := f.TickToMs(e.Tick)
 
 		// Leading markers: "\" starts a verse, "/" or a newline starts a line.
@@ -206,17 +224,4 @@ func buildLines(f *File, events []MetaEvent) []Line {
 func lastEndsWithSpace(b *lineBuilder) bool {
 	n := len(b.cur.Syllables)
 	return n > 0 && strings.HasSuffix(b.cur.Syllables[n-1].Text, " ")
-}
-
-// decodeText returns UTF-8 text. Karaoke files are mostly Latin-1/Windows-1252,
-// so bytes that aren't valid UTF-8 are read as Latin-1.
-func decodeText(b []byte) string {
-	if utf8.Valid(b) {
-		return string(b)
-	}
-	runes := make([]rune, len(b))
-	for i, c := range b {
-		runes[i] = rune(c)
-	}
-	return string(runes)
 }

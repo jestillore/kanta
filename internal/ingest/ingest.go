@@ -20,6 +20,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -36,8 +38,9 @@ const (
 )
 
 // metadataFiles are the files worth keeping for song titles and artists: the
-// dataset's, then the ones `kanta freemidis` writes. Later files win.
-var metadataFiles = []string{"karaoke_midis_data", "lyrics_midis", "genres_data", "kanta_songs"}
+// dataset's, then the ones `kanta freemidis` writes. They are applied in this
+// order and later files win; the genre list only adds artists and genres.
+var metadataFiles = []string{"genres_data", "karaoke_midis_data", "lyrics_midis", "kanta_songs"}
 
 var hexName = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -189,7 +192,7 @@ func (im *Importer) midiFile(ctx context.Context, stem string, data []byte) erro
 
 	title := cleanTitle(lyrics.Title)
 	if title == "" {
-		title = "Untitled " + hash[:8]
+		title = untitledTitle(hash)
 	}
 	im.batch = append(im.batch, catalog.Song{
 		Hash:         hash,
@@ -271,14 +274,34 @@ func writeFile(p string, data []byte) error {
 	return os.Rename(tmp, p)
 }
 
-var junkTitles = regexp.MustCompile(`(?i)^(track\s*\d*|words|lyrics?|untitled|melody|vocals?|voice|karaoke|sequence[d]?\s*by.*|copyright.*|\(c\).*|.*\.(mid|kar))$`)
+// junkTitles are names that aren't a song's: track and placeholder names,
+// credits, and file names of MIDIs and of keyboard accompaniment styles
+// (Yamaha .STY, .S913, .prs).
+var junkTitles = regexp.MustCompile(`(?i)^(track\s*\d*|words|lyrics?|untitled|melody|vocals?|voice|karaoke|sequence[d]?\s*by.*|copyright.*|\(c\).*|.*\.(mid|kar|sty|prs|s\d{3}))$`)
 
+// cleanTitle returns a title fit to show, or "" when there's none: control
+// characters are dropped, and text that couldn't be decoded (U+FFFD) or is a
+// junk name doesn't count.
 func cleanTitle(s string) string {
-	s = strings.TrimSpace(strings.Join(strings.Fields(s), " "))
+	if strings.ContainsRune(s, utf8.RuneError) {
+		return ""
+	}
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
 	if junkTitles.MatchString(s) {
 		return ""
 	}
 	return s
+}
+
+// untitledTitle names a song that has no title of its own.
+func untitledTitle(hash string) string {
+	return "Untitled " + hash[:8]
 }
 
 func truncate(s string, n int) string {

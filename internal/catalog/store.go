@@ -13,6 +13,8 @@ type Store interface {
 	Search(ctx context.Context, q string, limit, offset int) ([]Song, error)
 	// ByIDs returns the songs that exist among ids.
 	ByIDs(ctx context.Context, ids []uint64) (map[uint64]Song, error)
+	// ByHashes returns the songs that exist among hashes, by hash.
+	ByHashes(ctx context.Context, hashes []string) (map[string]Song, error)
 	// Upsert inserts songs, updating metadata of songs whose hash already exists.
 	Upsert(ctx context.Context, songs []Song) error
 	// UpdateMetadata sets title, artist and genre of the song with this hash.

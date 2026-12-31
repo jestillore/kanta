@@ -158,10 +158,105 @@ func TestCleanTitle(t *testing.T) {
 		"song.kar":          "",
 		"Copyright 1999":    "",
 		"Bohemian Rhapsody": "Bohemian Rhapsody",
+		// Accompaniment style and file names, not songs.
+		"Half Bt-PA80.STY":            "",
+		"UTHA PUNCAK ASMARA.S913.STY": "",
+		"Tehrani.S988.prs":            "",
+		// Control characters go; text that couldn't be decoded isn't a title.
+		"Tab\there":       "Tab here",
+		"Sensualit\u0082": "Sensualit",
+		"\ufffd\ufffd":    "",
+		"Caf\ufffd":       "",
 	}
 	for in, want := range tests {
 		if got := cleanTitle(in); got != want {
 			t.Errorf("cleanTitle(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// genres_data.jsonl is one JSON document, genre -> artist -> title -> MD5s.
+// It links many files to the wrong song, so a song only takes its artist and
+// genre, and only when the song's own title agrees with the listed one.
+func TestApplyMetadataReadsGenresData(t *testing.T) {
+	const (
+		agrees    = "0123456789abcdef0123456789abcdef"
+		untitled  = "1123456789abcdef0123456789abcdef"
+		confused  = "2123456789abcdef0123456789abcdef"
+		lyrics    = "3123456789abcdef0123456789abcdef"
+		wrongSong = "4123456789abcdef0123456789abcdef"
+	)
+	genres := `{
+  "2 Tone": {"The Special Aka": {"Nelson Mandela (2002 Digital Remaster)": ["` + untitled + `"], "Nelson Mandela": ["` + untitled + `"]}},
+  "8-Bit": {"Sexy Sushi": {"Ny Section Criminel": ["` + confused + `"]}},
+  "Rock": {"Genesis": {"Carpet Crawl": ["` + confused + `"]}, "Queen": {"Love of My Life": ["` + agrees + `", "` + lyrics + `"]}},
+  "Ambient": {"Someone": {"Monastery Trip": ["` + wrongSong + `"]}}
+}`
+	lyricsMeta := `{"md5": "` + lyrics + `", "title": "Love Of My Life (Live)", "artist": "Queen"}` + "\n"
+
+	media := t.TempDir()
+	meta := filepath.Join(media, "meta")
+	if err := os.MkdirAll(meta, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"genres_data.jsonl": genres, "lyrics_midis.jsonl": lyricsMeta} {
+		if err := os.WriteFile(filepath.Join(meta, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := catalog.NewMemStore()
+	err := store.Upsert(context.Background(), []catalog.Song{
+		{Hash: agrees, Title: "LOVE OF MY LIFE"},
+		{Hash: untitled, Title: "Untitled " + untitled[:8]},
+		{Hash: confused, Title: "Something"},
+		{Hash: lyrics, Title: "love of my life"},
+		{Hash: wrongSong, Title: "WHITE ROOM"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	im := NewImporter(store, media)
+	if err := im.ApplyMetadata(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]catalog.Song{}
+	all, _ := store.Search(context.Background(), "", 10, 0)
+	for _, s := range all {
+		got[s.Hash] = s
+	}
+	want := map[string][3]string{
+		agrees:    {"LOVE OF MY LIFE", "Queen", "Rock"},        // keeps its own title
+		untitled:  {"Untitled " + untitled[:8], "", ""},        // nothing to check against
+		confused:  {"Something", "", ""},                       // artists disagree
+		lyrics:    {"Love Of My Life (Live)", "Queen", "Rock"}, // the lyrics list sets titles
+		wrongSong: {"WHITE ROOM", "", ""},                      // another song's entry
+	}
+	for h, w := range want {
+		s := got[h]
+		if s.Title != w[0] || s.Artist != w[1] || s.Genre != w[2] {
+			t.Errorf("%s = %q / %q / %q, want %q", h[:1], s.Title, s.Artist, s.Genre, w)
+		}
+	}
+}
+
+func TestTitlesAgree(t *testing.T) {
+	tests := []struct {
+		own, listed string
+		want        bool
+	}{
+		{"SHIPWREC", "Shipwrecked (2007 Digital Remaster)", true},
+		{"THEREYOU", "There You'Ll Be (Album Version)", true},
+		{"Doce Vampiro - Rita lee", "Doce Vampiro", true},
+		{"LOVE OF MY LIFE", "Love of My Life", true},
+		{"WHITE ROOM", "Monastery Trip", false},
+		{"ATOMICKI", "Bye Now", false},
+		{"Olivia Newton John-If You Love Me Let Me Know", "(I'D Choose) You Again (Album Version)", false},
+		{"Go", "Go West", false}, // too short to tell
+	}
+	for _, tt := range tests {
+		if got := titlesAgree(tt.own, tt.listed); got != tt.want {
+			t.Errorf("titlesAgree(%q, %q) = %v, want %v", tt.own, tt.listed, got, tt.want)
 		}
 	}
 }

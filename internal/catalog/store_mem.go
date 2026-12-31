@@ -70,6 +70,19 @@ func (s *MemStore) ByIDs(_ context.Context, ids []uint64) (map[uint64]Song, erro
 	return out, nil
 }
 
+// ByHashes implements Store.
+func (s *MemStore) ByHashes(_ context.Context, hashes []string) (map[string]Song, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]Song, len(hashes))
+	for _, h := range hashes {
+		if id, ok := s.byHash[h]; ok {
+			out[h] = s.songs[id]
+		}
+	}
+	return out, nil
+}
+
 // Upsert implements Store.
 func (s *MemStore) Upsert(_ context.Context, songs []Song) error {
 	s.mu.Lock()

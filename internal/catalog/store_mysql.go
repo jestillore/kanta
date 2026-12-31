@@ -67,6 +67,22 @@ func (s *MySQLStore) ByIDs(ctx context.Context, ids []uint64) (map[uint64]Song, 
 	return out, nil
 }
 
+// ByHashes implements Store. Callers pass at most a few thousand hashes.
+func (s *MySQLStore) ByHashes(ctx context.Context, hashes []string) (map[string]Song, error) {
+	out := make(map[string]Song, len(hashes))
+	if len(hashes) == 0 {
+		return out, nil
+	}
+	var songs []Song
+	if err := s.db.WithContext(ctx).Where("hash IN ?", hashes).Find(&songs).Error; err != nil {
+		return nil, err
+	}
+	for _, song := range songs {
+		out[song.Hash] = song
+	}
+	return out, nil
+}
+
 // Upsert implements Store.
 func (s *MySQLStore) Upsert(ctx context.Context, songs []Song) error {
 	if len(songs) == 0 {

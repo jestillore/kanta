@@ -7,7 +7,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/rs/zerolog/log"
 )
@@ -23,9 +25,9 @@ var (
 	genreKeys  = []string{"genre", "genres", "top_genre", "main_genre"}
 )
 
-// ApplyMetadata reads the saved dataset metadata files and sets the title,
-// artist and genre of the songs they describe. Lyrics files come last so
-// their titles win over the karaoke file's own headers.
+// ApplyMetadata reads the saved metadata files and sets the title, artist
+// and genre of the songs they describe, in the order of metadataFiles. Any of
+// them wins over the karaoke file's own headers.
 func (im *Importer) ApplyMetadata(ctx context.Context) error {
 	for _, name := range metadataFiles {
 		matches, err := filepath.Glob(filepath.Join(im.MediaDir, "meta", "*"+name+"*"))
@@ -35,6 +37,15 @@ func (im *Importer) ApplyMetadata(ctx context.Context) error {
 		for _, p := range matches {
 			if strings.HasSuffix(p, ".tmp") {
 				continue
+			}
+			if name == "genres_data" {
+				done, err := im.applyGenres(ctx, p)
+				if err != nil {
+					return err
+				}
+				if done {
+					continue
+				}
 			}
 			if err := im.applyFile(ctx, p); err != nil {
 				return err
@@ -51,7 +62,7 @@ func (im *Importer) applyFile(ctx context.Context, p string) error {
 	}
 	defer f.Close()
 
-	var rows, matched, unknown int64
+	var rows, useful, matched, unknown int64
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
 	for sc.Scan() {
@@ -79,6 +90,7 @@ func (im *Importer) applyFile(ctx context.Context, p string) error {
 		if title == "" && artist == "" && genre == "" {
 			continue
 		}
+		useful++
 		ok, err := im.Store.UpdateMetadata(ctx, hash, title, artist, genre)
 		if err != nil {
 			return err
@@ -97,7 +109,7 @@ func (im *Importer) applyFile(ctx context.Context, p string) error {
 		Int64("matched_songs", matched).
 		Int64("rows_without_id", unknown).
 		Msg("applied dataset metadata")
-	if rows > 0 && matched == 0 {
+	if useful > 0 && matched == 0 {
 		log.Warn().Str("file", filepath.Base(p)).Msg("no metadata rows matched a song: check the file's field names against internal/ingest/metadata.go")
 	}
 	return nil
@@ -151,4 +163,140 @@ func firstString(row map[string]any, keys []string) string {
 		}
 	}
 	return ""
+}
+
+// genreEntry is one place an MD5 is listed in genres_data.
+type genreEntry struct{ genre, artist, title string }
+
+// genresBatch is how many songs are looked up at once.
+const genresBatch = 1000
+
+// applyGenres reads genres_data, which is one JSON document mapping genre to
+// artist to title to the MD5s of that song's files. It returns false when the
+// file has another layout, to be read as rows instead.
+//
+// The list links many files to the wrong song: checked against the songs'
+// own titles, most of its entries name a different song. So it only adds an
+// artist and a genre, and only to a song whose own title agrees with the
+// listed one (see titlesAgree). The song keeps its own title, which is
+// usually the better one ("That's All" over "_-_Thats_all_1"). Untitled
+// songs can't be checked, so they get nothing, and an MD5 listed under
+// different artists is skipped.
+func (im *Importer) applyGenres(ctx context.Context, p string) (bool, error) {
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return false, err
+	}
+	var doc map[string]map[string]map[string][]string
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return false, nil
+	}
+	byHash := map[string][]genreEntry{}
+	for genre, artists := range doc {
+		for artist, titles := range artists {
+			for title, hashes := range titles {
+				for _, h := range hashes {
+					if h = hashFrom(h); h != "" {
+						byHash[h] = append(byHash[h], genreEntry{genre, artist, title})
+					}
+				}
+			}
+		}
+	}
+
+	picked := map[string]genreEntry{}
+	var conflicting, otherSong, untitled, matched int64
+	for h, entries := range byHash {
+		if e, ok := pickGenre(entries); ok {
+			picked[h] = e
+		} else {
+			conflicting++
+		}
+	}
+	hashes := make([]string, 0, len(picked))
+	for h := range picked {
+		hashes = append(hashes, h)
+	}
+	sort.Strings(hashes)
+	for start := 0; start < len(hashes); start += genresBatch {
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		batch := hashes[start:min(start+genresBatch, len(hashes))]
+		songs, err := im.Store.ByHashes(ctx, batch)
+		if err != nil {
+			return true, err
+		}
+		for _, h := range batch {
+			song, ok := songs[h]
+			if !ok {
+				continue
+			}
+			e := picked[h]
+			switch {
+			case song.Title == "" || song.Title == untitledTitle(h):
+				untitled++
+				continue
+			case !titlesAgree(song.Title, cleanTitle(e.title)):
+				otherSong++
+				continue
+			}
+			ok, err := im.Store.UpdateMetadata(ctx, h, "", truncate(cleanTitle(e.artist), 255), truncate(strings.TrimSpace(e.genre), 64))
+			if err != nil {
+				return true, err
+			}
+			if ok {
+				matched++
+			}
+		}
+	}
+	im.Stats.MetaRows += matched
+	log.Info().
+		Str("file", filepath.Base(p)).
+		Int("md5s", len(byHash)).
+		Int64("matched_songs", matched).
+		Int64("skipped_conflicting", conflicting).
+		Int64("skipped_other_song", otherSong).
+		Int64("skipped_untitled", untitled).
+		Msg("applied dataset metadata")
+	return true, nil
+}
+
+// pickGenre returns the entry to use for an MD5, or false when its entries
+// name different artists. Of several titles the shortest is checked ("Nelson
+// Mandela" over "Nelson Mandela (2002 Digital Remaster)"); ties go
+// alphabetically, so the choice doesn't depend on map order.
+func pickGenre(entries []genreEntry) (genreEntry, bool) {
+	best := entries[0]
+	for _, e := range entries[1:] {
+		if !strings.EqualFold(strings.TrimSpace(e.artist), strings.TrimSpace(best.artist)) {
+			return genreEntry{}, false
+		}
+		if len(e.title) < len(best.title) ||
+			(len(e.title) == len(best.title) && (e.title < best.title || (e.title == best.title && e.genre < best.genre))) {
+			best = e
+		}
+	}
+	return best, true
+}
+
+// titlesAgree reports whether a song's own title and a listed one name the
+// same song: one holds the other once case, spaces and punctuation are
+// ignored, as with "SHIPWREC" and "Shipwrecked (2007 Digital Remaster)".
+// Titles under four letters are too short to tell.
+func titlesAgree(own, listed string) bool {
+	a, b := titleKey(own), titleKey(listed)
+	if len([]rune(a)) < 4 || len([]rune(b)) < 4 {
+		return false
+	}
+	return strings.Contains(a, b) || strings.Contains(b, a)
+}
+
+func titleKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, s)
 }
