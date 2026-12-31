@@ -1,0 +1,20 @@
+# The app in a container, next to MySQL and Redis from docker-compose.yml:
+#   KANTA_PUBLIC_URL=http://192.168.1.20:8080 \
+#     docker compose -f docker-compose.yml -f docker-compose.app.yml up --build
+services:
+  app:
+    build: .
+    environment:
+      KANTA_MYSQL_DSN: "kanta:kanta@tcp(mysql:3306)/kanta?charset=utf8mb4&parseTime=True&loc=UTC"
+      KANTA_REDIS_ADDR: "redis:6379"
+      KANTA_MEDIA_DIR: /data/media
+      KANTA_SOUNDFONT: /data/soundfont.sf2
+      # Inside a container the server can't see this computer's LAN address,
+      # so join links and the QR code need it spelled out.
+      KANTA_PUBLIC_URL: ${KANTA_PUBLIC_URL:?set KANTA_PUBLIC_URL to http://<this computer's LAN IP>:8080}
+    volumes: ["./data:/data"]
+    ports: ["8080:8080"]
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_started }
+

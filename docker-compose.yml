@@ -1,0 +1,24 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: kanta
+      MYSQL_USER: kanta
+      MYSQL_PASSWORD: kanta
+      MYSQL_ROOT_PASSWORD: root
+    # Make short words and words like "the" searchable in song titles.
+    command: ["--innodb-ft-min-token-size=2", "--innodb-ft-enable-stopword=0", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"]
+    # Only this computer: guests' phones are on the same network.
+    ports: ["127.0.0.1:3306:3306"]
+    volumes: ["mysql:/var/lib/mysql", "./deploy/mysql-init:/docker-entrypoint-initdb.d:ro"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-ukanta", "-pkanta"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6379:6379"]
+
+volumes:
+  mysql:

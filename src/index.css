@@ -1,0 +1,116 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/bricolage-grotesque";
+@import "@fontsource-variable/atkinson-hyperlegible-next";
+
+/*
+ * Kanta: a karaoke room, not a dashboard. One dark theme.
+ *   velvet   #1E1033  the room
+ *   curtain  #2C1A4A  raised surfaces
+ *   spot     #FFF6E0  text under a warm spotlight
+ *   marigold #FFB627  sung lyrics and the main action
+ *   teal     #5CD3C4  joining: codes, QR, "you"
+ *   haze     #A99BC4  secondary text
+ */
+@theme {
+  --color-velvet: #1e1033;
+  --color-curtain: #2c1a4a;
+  --color-curtain-2: #3a2560;
+  --color-spot: #fff6e0;
+  --color-marigold: #ffb627;
+  --color-teal: #5cd3c4;
+  --color-haze: #a99bc4;
+
+  --font-display: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+@theme inline {
+  --font-sans: "Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-display);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+}
+
+:root {
+  color-scheme: dark;
+  --background: #1e1033;
+  --foreground: #fff6e0;
+  --card: #2c1a4a;
+  --card-foreground: #fff6e0;
+  --popover: #2c1a4a;
+  --popover-foreground: #fff6e0;
+  --primary: #ffb627;
+  --primary-foreground: #1e1033;
+  --secondary: #3a2560;
+  --secondary-foreground: #fff6e0;
+  --muted: #2c1a4a;
+  --muted-foreground: #a99bc4;
+  --accent: #3a2560;
+  --accent-foreground: #fff6e0;
+  --destructive: #ff7a7a;
+  --border: #4a3470;
+  --input: #5a4382;
+  --ring: #5cd3c4;
+  --radius: 0.875rem;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/60;
+  }
+  html,
+  body,
+  #root {
+    @apply min-h-dvh;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    /* A soft stage light from above, so the room doesn't read as flat black. */
+    background-image: radial-gradient(120% 70% at 50% -10%, #3a2560 0%, transparent 60%);
+    background-attachment: fixed;
+  }
+  :focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* The lyric wipe: sung text fills marigold from left to right. --p is 0..1. */
+.lyric-syllable {
+  background-image: linear-gradient(90deg, var(--color-marigold) 0 calc(var(--p, 0) * 100%), var(--color-spot) calc(var(--p, 0) * 100%) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

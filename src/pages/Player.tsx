@@ -1,0 +1,409 @@
+import { Maximize, Minimize, Pause, Play, SkipForward } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Link, useParams } from "react-router";
+import { toast } from "sonner";
+import { ConnectionBadge } from "@/components/ConnectionBadge";
+import { LyricsStage } from "@/components/LyricsStage";
+import { Wordmark } from "@/components/Wordmark";
+import { Button } from "@/components/ui/button";
+import { api, ApiError, normalizeCode, type Entry, type Lyrics } from "@/lib/api";
+import { useLiveSession } from "@/lib/live";
+import { retryWhile } from "@/lib/retry";
+import { EngineError, KaraokeEngine } from "@/lib/synth";
+import { cn } from "@/lib/utils";
+
+/** How long the "get ready" card shows before a song starts. */
+const INTRO_MS = 4500;
+
+type Phase = { kind: "idle" } | { kind: "intro"; entry: Entry } | { kind: "singing"; entry: Entry; lyrics: Lyrics };
+
+/** Lyrics of the entry whose song has started; set only once audio plays. */
+type Singing = { entryId: number; lyrics: Lyrics };
+
+const engine = new KaraokeEngine();
+
+/**
+ * After a mouse or touch click (detail > 0), drops focus from the button so
+ * the keyboard shortcuts work afterwards. Keyboard users keep focus where
+ * they put it.
+ */
+const blurIfPointer = (e: React.MouseEvent<HTMLButtonElement>) => {
+  if (e.detail > 0) e.currentTarget.blur();
+};
+
+/** 4xx answers are final; anything else (network, 5xx) is worth retrying. */
+const isClientError = (err: unknown) => err instanceof ApiError && err.status >= 400 && err.status < 500;
+
+function SessionEnded() {
+  const { t } = useTranslation();
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-xl flex-col justify-center gap-4 px-6">
+      <p className="text-xl">{t("remote.ended")}</p>
+      <Button asChild size="lg" className="self-start">
+        <Link to="/">{t("remote.home")}</Link>
+      </Button>
+    </main>
+  );
+}
+
+export default function Player() {
+  const { t } = useTranslation();
+  const code = normalizeCode(useParams().code ?? "");
+  // undefined while checking; null when this browser isn't the player.
+  const [joinUrl, setJoinUrl] = useState<string | null | undefined>(undefined);
+  const [ended, setEnded] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+
+  useEffect(() => {
+    let stopped = false;
+    let lastErr: unknown;
+    // A network error or server restart is retried; only a 404 means the session is gone.
+    retryWhile(
+      () => api.player(code),
+      (err) => !stopped && !isClientError(err),
+      {
+        onFail: (_, err) => {
+          lastErr = err;
+          if (!isClientError(err)) setReconnecting(true);
+        },
+      },
+    ).then((url) => {
+      if (stopped) return;
+      if (url !== undefined) setJoinUrl(url);
+      else if (lastErr instanceof ApiError && lastErr.status === 404) setEnded(true);
+      else setJoinUrl(null);
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [code]);
+
+  if (ended) return <SessionEnded />;
+  if (joinUrl === undefined) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center px-6" aria-busy>
+        {reconnecting && (
+          <p role="status" className="text-xl text-haze">
+            {t("player.reconnecting")}
+          </p>
+        )}
+      </main>
+    );
+  }
+  if (joinUrl === null) {
+    return (
+      <main className="mx-auto flex min-h-dvh max-w-xl flex-col justify-center gap-4 px-6">
+        <h1 className="font-display text-3xl font-bold">{t("player.notPlayer", { code })}</h1>
+        <p className="text-haze">{t("player.notPlayerHint")}</p>
+        <Button asChild size="lg" className="self-start">
+          <Link to={`/join/${code}`}>{t("player.openRemote")}</Link>
+        </Button>
+      </main>
+    );
+  }
+  return <Stage code={code} joinUrl={joinUrl} />;
+}
+
+function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
+  const { t } = useTranslation();
+  const { state, connection, notFound, apply } = useLiveSession(code);
+  const [ready, setReady] = useState(engine.ready);
+  const [starting, setStarting] = useState<string | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [singing, setSinging] = useState<Singing | null>(null);
+  const [pausedFor, setPausedFor] = useState<number | null>(null);
+  const [fullscreen, setFullscreen] = useState(!!document.fullscreenElement);
+  const finishing = useRef<number | null>(null);
+  const nowPlayingId = useRef<number | undefined>(undefined);
+
+  const start = async () => {
+    setStartError(null);
+    try {
+      await engine.start((step) => setStarting(step));
+      setReady(true);
+    } catch (e) {
+      if (e instanceof EngineError && e.kind === "insecure") setStartError(t("player.insecure"));
+      else if (e instanceof EngineError && e.kind === "soundfont") setStartError(t("player.noSoundfont"));
+      else setStartError(t("player.audioFailed", { message: e instanceof Error ? e.message : String(e) }));
+    } finally {
+      setStarting(null);
+    }
+  };
+
+  const finish = useCallback(
+    (entry: Entry, skipped: boolean) => {
+      // One finish per entry, even if the song-end event and a skip race.
+      if (finishing.current === entry.id) return;
+      finishing.current = entry.id;
+      // Retry through Wi-Fi blips and server restarts for as long as the
+      // server still has this entry playing; otherwise the night stalls.
+      retryWhile(
+        () => api.finish(code, entry.id, skipped),
+        (err) => nowPlayingId.current === entry.id && !(err instanceof ApiError && err.status >= 400 && err.status < 500),
+        {
+          onFail: (attempt) => {
+            if (attempt === 1) toast.error(t("player.finishRetry"));
+          },
+        },
+      ).then((st) => {
+        if (st) apply(st);
+        else if (nowPlayingId.current === entry.id) finishing.current = null;
+      });
+    },
+    [code, apply, t],
+  );
+
+  const current = state?.nowPlaying ?? null;
+  const currentId = current?.id;
+  // The phase follows the server: what plays is whatever it says is playing.
+  const phase = useMemo<Phase>(
+    () =>
+      !ready || !current
+        ? { kind: "idle" }
+        : singing?.entryId === current.id
+          ? { kind: "singing", entry: current, lyrics: singing.lyrics }
+          : { kind: "intro", entry: current },
+    [ready, current, singing],
+  );
+  const paused = pausedFor !== null && pausedFor === currentId;
+
+  useEffect(() => {
+    nowPlayingId.current = currentId;
+  }, [currentId]);
+
+  // Play whatever the server says is playing.
+  useEffect(() => {
+    if (!ready) return;
+    if (!current) {
+      engine.stop();
+      return;
+    }
+    let cancelled = false;
+    const entry = current;
+    const giveUp = () => {
+      toast.error(t("player.songFailed", { title: entry.song.title }));
+      finish(entry, true);
+    };
+    (async () => {
+      // Network errors and restarts are retried while this entry is current;
+      // only a missing file (4xx) skips the song.
+      const [files] = await Promise.all([
+        retryWhile(() => Promise.all([api.midi(entry.song.id), api.lyrics(entry.song.id)]), (err) => !cancelled && !isClientError(err)),
+        new Promise((r) => setTimeout(r, INTRO_MS)),
+      ]);
+      // Skipped during the intro, or replaced: don't start it.
+      if (cancelled || finishing.current === entry.id) return;
+      if (!files) return giveUp();
+      try {
+        await engine.play(files[0], entry.song.title, () => finish(entry, false));
+        setSinging({ entryId: entry.id, lyrics: files[1] });
+      } catch {
+        if (!cancelled) giveUp();
+      }
+    })();
+    return () => {
+      cancelled = true;
+      // Leaving the page, or the server moved on: this song stops.
+      engine.stop();
+    };
+    // Only a different entry restarts playback; queue changes don't.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentId, ready]);
+
+  const skip = useCallback(() => {
+    if (!current) return;
+    engine.stop();
+    toast(t("player.skipped", { title: current.song.title }));
+    finish(current, true);
+  }, [current, finish, t]);
+
+  const togglePause = useCallback(() => {
+    if (phase.kind === "singing") setPausedFor(engine.togglePause() ? phase.entry.id : null);
+  }, [phase]);
+
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.();
+  }, []);
+
+  useEffect(() => {
+    const onChange = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLElement && e.target.closest("button, input, a")) return;
+      if (e.key === "f" || e.key === "F") toggleFullscreen();
+      else if (e.key === " ") {
+        e.preventDefault();
+        togglePause();
+      } else if (e.key === "n" || e.key === "N") skip();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggleFullscreen, togglePause, skip]);
+
+  const timeMs = useCallback(() => engine.timeMs, []);
+
+  useEffect(() => {
+    if (notFound) engine.stop();
+  }, [notFound]);
+
+  if (notFound) return <SessionEnded />;
+
+  const joinHost = joinUrl.replace(/^https?:\/\//, "").replace(/\/join\/.*$/, "");
+  const queue = state?.queue ?? [];
+
+  return (
+    <main className="relative flex h-dvh flex-col overflow-hidden px-[3vw] py-[3vh]">
+      <header className="flex items-start justify-between gap-6">
+        <div className="min-w-0">
+          {phase.kind !== "idle" ? (
+            <>
+              <p className="truncate font-display text-[2vw] font-bold leading-tight">{phase.entry.song.title}</p>
+              <p className="truncate text-[1.4vw] text-haze">
+                {phase.entry.song.artist ? `${t("player.by", { artist: phase.entry.song.artist })}, ` : ""}
+                <span className="text-teal">{t("player.sungBy", { singer: phase.entry.singer })}</span>
+              </p>
+            </>
+          ) : (
+            <Wordmark className="text-[3vw]" />
+          )}
+        </div>
+        <ConnectionBadge connection={connection} className="shrink-0" />
+      </header>
+
+      <section className="flex flex-1 items-center justify-center" aria-label={t("player.nowPlaying") ?? undefined}>
+        {!ready ? (
+          <StartCard starting={starting} error={startError} onStart={start} joinUrl={joinUrl} joinHost={joinHost} code={code} />
+        ) : phase.kind === "idle" ? (
+          <JoinCard joinUrl={joinUrl} joinHost={joinHost} code={code} big />
+        ) : phase.kind === "intro" ? (
+          <div className="text-center">
+            <p className="text-[1.8vw] text-haze">{t("player.nextSinger")}</p>
+            <p className="mt-[1vh] font-display text-[7vw] font-extrabold leading-none tracking-tight text-teal">
+              {t("player.getReady", { singer: phase.entry.singer })}
+            </p>
+            <p className="mt-[3vh] font-display text-[3vw] font-bold">{phase.entry.song.title}</p>
+            {phase.entry.song.artist && <p className="text-[1.8vw] text-haze">{t("player.by", { artist: phase.entry.song.artist })}</p>}
+          </div>
+        ) : (
+          <LyricsStage lyrics={phase.lyrics} timeMs={timeMs} />
+        )}
+      </section>
+
+      <footer className="flex items-end justify-between gap-6">
+        <div className="min-w-0 text-[1.4vw]">
+          {ready && phase.kind !== "idle" && (
+            <>
+              {queue[0] ? (
+                <p className="truncate">
+                  <span className="text-haze">{t("player.upNext")}: </span>
+                  <span className="font-bold">{queue[0].singer}</span>
+                  <span className="text-haze"> – {queue[0].song.title}</span>
+                </p>
+              ) : (
+                <p className="text-haze">{t("player.queueEmpty")}</p>
+              )}
+              {queue.length > 1 && <p className="text-haze">{t("player.queueCount", { count: queue.length - 1 })}</p>}
+            </>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-end gap-4">
+          {ready && phase.kind !== "idle" && <JoinCard joinUrl={joinUrl} joinHost={joinHost} code={code} />}
+          <div className="flex flex-col gap-2">
+            {phase.kind === "singing" && (
+              <Button variant="secondary" size="icon-touch" onClick={(e) => { togglePause(); blurIfPointer(e); }} aria-label={paused ? t("player.resume") : t("player.pause")}>
+                {paused ? <Play aria-hidden /> : <Pause aria-hidden />}
+              </Button>
+            )}
+            {phase.kind !== "idle" && (
+              <Button variant="secondary" size="icon-touch" onClick={(e) => { skip(); blurIfPointer(e); }} aria-label={t("player.skip")}>
+                <SkipForward aria-hidden />
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              size="icon-touch"
+              onClick={(e) => { toggleFullscreen(); blurIfPointer(e); }}
+              aria-label={fullscreen ? t("player.exitFullscreen") : t("player.fullscreen")}
+              title={t("player.shortcuts")}
+            >
+              {fullscreen ? <Minimize aria-hidden /> : <Maximize aria-hidden />}
+            </Button>
+          </div>
+        </div>
+      </footer>
+    </main>
+  );
+}
+
+function JoinCard({ joinUrl, joinHost, code, big }: { joinUrl: string; joinHost: string; code: string; big?: boolean }) {
+  const { t } = useTranslation();
+  if (!big) {
+    return (
+      <div className="flex items-center gap-3 rounded-xl bg-curtain p-2 pr-4">
+        <QRCodeSVG value={joinUrl} size={256} marginSize={2} level="M" className="h-[9vh] w-auto rounded-md" title={t("player.scanToJoin")} />
+        <p className="font-display text-[1.6vw] font-extrabold tracking-[0.15em] text-teal">{code}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="grid items-center gap-[4vw] md:grid-cols-[auto_1fr]">
+      <QRCodeSVG value={joinUrl} size={512} marginSize={3} level="M" className="h-[42vh] w-auto rounded-2xl" title={t("player.scanToJoin")} />
+      <div className="max-w-[34ch]">
+        <h1 className="font-display text-[4vw] font-extrabold leading-none tracking-tight">{t("player.emptyTitle")}</h1>
+        <p className="mt-[2vh] text-[1.6vw] text-haze">{t("player.emptyHint")}</p>
+        <p className="mt-[3vh] text-[1.6vw]">
+          {t("player.orGoTo")} <span className="font-bold">{joinHost}</span> {t("player.andEnter")}
+        </p>
+        <p className="font-display text-[5vw] font-extrabold tracking-[0.15em] text-teal">{code}</p>
+      </div>
+    </div>
+  );
+}
+
+function StartCard({
+  starting,
+  error,
+  onStart,
+  joinUrl,
+  joinHost,
+  code,
+}: {
+  starting: string | null;
+  error: string | null;
+  onStart: () => void;
+  joinUrl: string;
+  joinHost: string;
+  code: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="grid w-full max-w-6xl items-center gap-[4vw] md:grid-cols-[1fr_auto]">
+      <div>
+        <h1 className="font-display text-[4vw] font-extrabold leading-none tracking-tight">{t("player.startTitle")}</h1>
+        <p className="mt-[2vh] max-w-[40ch] text-[1.5vw] text-haze">{t("player.startHint")}</p>
+        <Button size="lg" className={cn("mt-[4vh] h-auto px-[2.5vw] py-[1.6vh] text-[1.6vw] font-bold")} onClick={onStart} disabled={!!starting}>
+          <Play aria-hidden className="size-[1.6vw]!" />
+          {starting === "worklet" ? t("player.loadingWorklet") : starting === "soundfont" ? t("player.loadingSoundfont") : t("player.startButton")}
+        </Button>
+        {error && (
+          <p role="alert" className="mt-[2vh] max-w-[50ch] text-[1.3vw] text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+      <div className="text-center">
+        <QRCodeSVG value={joinUrl} size={320} marginSize={3} level="M" className="h-[30vh] w-auto rounded-2xl" title={t("player.scanToJoin")} />
+        <p className="mt-2 text-[1.2vw] text-haze">{joinHost}</p>
+        <p className="font-display text-[3vw] font-extrabold tracking-[0.15em] text-teal">{code}</p>
+      </div>
+    </div>
+  );
+}
