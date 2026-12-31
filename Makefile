@@ -15,7 +15,8 @@ endif
 KANTA_MYSQL_DSN ?= kanta:kanta@tcp(127.0.0.1:3306)/kanta?charset=utf8mb4&parseTime=True&loc=UTC
 KANTA_REDIS_ADDR ?= 127.0.0.1:6379
 KANTA_DEV ?= true
-export KANTA_MYSQL_DSN KANTA_REDIS_ADDR KANTA_DEV
+KANTA_MEDIA_DIR ?= data/media
+export KANTA_MYSQL_DSN KANTA_REDIS_ADDR KANTA_DEV KANTA_MEDIA_DIR
 
 DATASET_URL ?= https://huggingface.co/datasets/projectlosangeles/Galaxy-MIDI-Dataset/resolve/main/Galaxy-MIDI-Dataset-CC-BY-NC-SA.tar.gz
 DATASET_ARCHIVE ?= data/dataset/Galaxy-MIDI-Dataset-CC-BY-NC-SA.tar.gz
@@ -31,7 +32,7 @@ TEST_DSN ?= kanta:kanta@tcp(127.0.0.1:3306)/?charset=utf8mb4&parseTime=True&loc=
 # Keeps a Mac awake during long downloads and imports; nothing elsewhere.
 KEEP_AWAKE := $(shell command -v caffeinate >/dev/null 2>&1 && echo caffeinate -i)
 
-.PHONY: dev-deps web build test check run download download-galaxy download-freemidis import import-galaxy import-freemidis
+.PHONY: dev-deps web build test check run download download-galaxy download-freemidis import import-galaxy import-freemidis reimport
 # Keep the markers: make would otherwise delete them as intermediate files.
 .SECONDARY: $(FREEMIDIS_DOWNLOADED)
 
@@ -101,3 +102,10 @@ import-freemidis: $(FREEMIDIS_IMPORTED)   ## Import the freemidis.net pages in F
 $(FREEMIDIS_DIR)/%/import.done: $(FREEMIDIS_DIR)/%/download.done | bin/kanta
 	set -o pipefail; ./bin/kanta ingest -dir "$(FREEMIDIS_DIR)/$*" 2>&1 | tee -a import.log
 	touch "$@"
+
+# Every imported song keeps its MIDI in the media folder, and the title lists
+# are saved there too, so the catalog can be rebuilt without the downloads:
+# after an importer change, or on a new machine with an empty database.
+reimport: | bin/kanta   ## Re-import every song from KANTA_MEDIA_DIR; no downloads needed
+	@test -d "$(KANTA_MEDIA_DIR)/midi" || { echo "No songs in $(KANTA_MEDIA_DIR)/midi: copy the media folder here, or run make import"; exit 1; }
+	set -o pipefail; $(KEEP_AWAKE) ./bin/kanta ingest -dir "$(KANTA_MEDIA_DIR)/midi" 2>&1 | tee -a import.log

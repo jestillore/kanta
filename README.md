@@ -87,6 +87,20 @@ dataset, `make download-freemidis` / `make import-freemidis` for freemidis.net (
 - Once imported, the archive can be deleted (`rm data/dataset/*.tar.gz`); `make import` keeps
   skipping as long as `import.done` exists.
 
+### Re-import without the downloads
+
+Every imported song keeps its MIDI in `KANTA_MEDIA_DIR/midi`, and the title lists are saved in
+`KANTA_MEDIA_DIR/meta`, so the archive and `data/freemidis/` can be deleted after importing.
+
+```sh
+make reimport   # rebuilds every song, its lyrics and its title from the media folder
+```
+
+Use it after a change to the importer (to re-read the lyrics), or on another machine: copy
+`data/media/` and `data/soundfont.sf2`, then `make dev-deps reimport run`. It works on an empty
+database and never downloads anything. Songs the first import skipped aren't in the media folder,
+so only a fresh `make import` can pick those up.
+
 ### A karaoke-only copy from a faster connection
 
 `scripts/karaoke-subset.py` (Python 3, standard library only) downloads the archive and writes a
