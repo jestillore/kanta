@@ -3,6 +3,7 @@
 //	kanta serve           run the web server (default)
 //	kanta migrate         create or update the database tables
 //	kanta ingest [-dir D] import karaoke songs from a dataset .tar.gz on stdin, or a folder
+//	kanta freemidis PAGE  download a freemidis.net page's karaoke MIDIs into a folder
 //	kanta seed            import a few public-domain sample songs
 //	kanta healthcheck     exit 0 when the local server answers /healthz
 package main
@@ -28,6 +29,7 @@ import (
 	"kanta/internal/api"
 	"kanta/internal/catalog"
 	"kanta/internal/config"
+	"kanta/internal/freemidis"
 	"kanta/internal/ingest"
 	"kanta/internal/realtime"
 	"kanta/internal/session"
@@ -60,12 +62,14 @@ func main() {
 		err = migrate(ctx, cfg)
 	case "ingest":
 		err = runIngest(ctx, cfg, args)
+	case "freemidis":
+		err = runFreemidis(ctx, args)
 	case "seed":
 		err = seed(ctx, cfg)
 	case "healthcheck":
 		err = healthcheck(cfg)
 	default:
-		err = fmt.Errorf("unknown command %q (serve, migrate, ingest, seed, healthcheck)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, migrate, ingest, freemidis, seed, healthcheck)", cmd)
 	}
 	if err != nil {
 		log.Error().Err(err).Str("command", cmd).Msg("failed")
@@ -266,6 +270,33 @@ func runIngest(ctx context.Context, cfg config.Config, args []string) error {
 		Dur("took", time.Since(s.Started).Round(time.Second)).
 		Msg("import finished")
 	return err
+}
+
+func runFreemidis(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("freemidis", flag.ContinueOnError)
+	out := fs.String("out", "data/freemidis", "folder to download into; each page gets its own folder")
+	delay := fs.Duration("delay", 3*time.Second, "pause before every request")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		return errors.New("name at least one page, such as: kanta freemidis Pilipino_Music")
+	}
+	d := freemidis.New()
+	d.Delay = *delay
+	for _, page := range fs.Args() {
+		s, err := d.Run(ctx, page, *out)
+		log.Info().Str("page", page).
+			Int("listed", s.Listed).
+			Int("downloaded", s.Downloaded).
+			Int("already_there", s.Skipped).
+			Int("failed", s.Failed).
+			Msg("download finished")
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func seed(ctx context.Context, cfg config.Config) error {

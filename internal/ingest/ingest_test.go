@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -95,6 +97,41 @@ not json
 	}
 	if len(lyrics.Lines) != 6 {
 		t.Errorf("lyric lines = %d, want 6", len(lyrics.Lines))
+	}
+}
+
+// A folder from `kanta freemidis`: MIDIs named after the song, whose titles
+// come from the kanta_songs file, matched by content MD5.
+func TestImportFromDirAppliesKantaSongsMetadata(t *testing.T) {
+	kar := SampleKAR(samples[0])
+	sum := md5.Sum(kar)
+	dir := filepath.Join(t.TempDir(), "Pilipino_Music")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"2nd_Floor_-_Nina.mid": string(kar),
+		"kanta_songs_freemidis_Pilipino_Music.jsonl": `{"md5":"` + hex.EncodeToString(sum[:]) +
+			`","title":"2nd Floor","artist":"Nina","genre":"Pilipino Music","slug":"2nd_Floor_-_Nina","file":"2nd_Floor_-_Nina.mid"}` + "\n",
+		"download.done": "",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	store := catalog.NewMemStore()
+	im := NewImporter(store, t.TempDir())
+	if err := im.FromDir(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	songs, _ := store.Search(context.Background(), "", 10, 0)
+	if len(songs) != 1 || im.Stats.MetaRows != 1 {
+		t.Fatalf("songs = %+v, stats = %+v", songs, im.Stats)
+	}
+	if s := songs[0]; s.Title != "2nd Floor" || s.Artist != "Nina" || s.Genre != "Pilipino Music" {
+		t.Errorf("song = %+v", s)
 	}
 }
 

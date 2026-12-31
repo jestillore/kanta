@@ -72,9 +72,12 @@ The dataset is a single 153.7 GB `.tar.gz`. The importer keeps only MIDIs with t
 `KANTA_MEDIA_DIR`.
 
 ```sh
-make download   # fetches the archive to data/dataset/; does nothing once it's complete
-make import     # imports it once, logging to import.log; does nothing once import.done exists
+make download   # fetches the archive and the freemidis.net songs; skips what's complete
+make import     # imports both once, logging to import.log; skips what's imported
 ```
+
+Each source also has its own targets: `make download-galaxy` / `make import-galaxy` for the
+dataset, `make download-freemidis` / `make import-freemidis` for freemidis.net (see below).
 
 - `make download` writes to a `.part` file and renames it only when complete, so an interrupted
   download is never mistaken for a finished one: run it again and it resumes.
@@ -83,6 +86,39 @@ make import     # imports it once, logging to import.log; does nothing once impo
 - Both keep a Mac awake while they run. Set `DATASET_ARCHIVE` or `IMPORT_DONE` in `.env` to use other paths.
 - Once imported, the archive can be deleted (`rm data/dataset/*.tar.gz`); `make import` keeps
   skipping as long as `import.done` exists.
+
+### A karaoke-only copy from a faster connection
+
+`scripts/karaoke-subset.py` (Python 3, standard library only) downloads the archive and writes a
+copy with the same file name that keeps only the karaoke MIDIs, the metadata lists and the licence
+files: a few GB instead of 153.7 GB. Whoever has the fast connection runs:
+
+```sh
+python3 karaoke-subset.py            # resumable; --stream skips saving the full archive
+```
+
+and sends back `karaoke/Galaxy-MIDI-Dataset-CC-BY-NC-SA.tar.gz`. Put it in `data/dataset/`, and
+`make import` imports it (`make download` sees the file and skips).
+
+### Songs from freemidis.net
+
+`kanta freemidis PAGE` downloads every song of a freemidis.net page, such as
+`https://freemidis.net/Pilipino_Music/`, into `data/freemidis/PAGE/`. The make targets download
+and import the pages listed in `FREEMIDIS_PAGES` (default `Pilipino_Music`); to add more, list
+them in `.env`, separated by spaces, using the name from the page's address:
+
+```sh
+FREEMIDIS_PAGES=Pilipino_Music Abba
+```
+
+- The site answers "too many requests" after a few dozen quick downloads and blocks for several
+  minutes, so the downloader waits 3 s before each request and backs off up to 10 minutes when
+  blocked. Expect roughly 15 to 30 minutes for a page of 200 songs.
+- A rerun skips songs already downloaded. `download.done` and `import.done` in the page's folder
+  mark a finished download and import; a page downloaded again is imported again.
+- The MIDIs carry no titles, so the downloader writes `kanta_songs_freemidis_PAGE.jsonl` with each
+  song's title and artist (from its file name) and the page name as genre; the importer applies it.
+- The files are for your own use: many are commercial sequences, so don't redistribute them.
 
 Without keeping the archive on disk at all:
 

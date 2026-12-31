@@ -20,12 +20,20 @@ export KANTA_MYSQL_DSN KANTA_REDIS_ADDR KANTA_DEV
 DATASET_URL ?= https://huggingface.co/datasets/projectlosangeles/Galaxy-MIDI-Dataset/resolve/main/Galaxy-MIDI-Dataset-CC-BY-NC-SA.tar.gz
 DATASET_ARCHIVE ?= data/dataset/Galaxy-MIDI-Dataset-CC-BY-NC-SA.tar.gz
 IMPORT_DONE ?= import.done
+# freemidis.net pages to download, separated by spaces: the name in the page's
+# address, such as Pilipino_Music for https://freemidis.net/Pilipino_Music/
+FREEMIDIS_PAGES ?= Pilipino_Music
+FREEMIDIS_DIR ?= data/freemidis
+FREEMIDIS_DOWNLOADED := $(FREEMIDIS_PAGES:%=$(FREEMIDIS_DIR)/%/download.done)
+FREEMIDIS_IMPORTED := $(FREEMIDIS_PAGES:%=$(FREEMIDIS_DIR)/%/import.done)
 TEST_DSN ?= kanta:kanta@tcp(127.0.0.1:3306)/?charset=utf8mb4&parseTime=True&loc=UTC
 
 # Keeps a Mac awake during long downloads and imports; nothing elsewhere.
 KEEP_AWAKE := $(shell command -v caffeinate >/dev/null 2>&1 && echo caffeinate -i)
 
-.PHONY: dev-deps web build test check run download import
+.PHONY: dev-deps web build test check run download download-galaxy download-freemidis import import-galaxy import-freemidis
+# Keep the markers: make would otherwise delete them as intermediate files.
+.SECONDARY: $(FREEMIDIS_DOWNLOADED)
 
 dev-deps:            ## Start MySQL and Redis
 	docker compose up -d --wait mysql redis
@@ -54,7 +62,9 @@ check: test         ## Everything CI runs
 run: build           ## Run the server with the settings from .env
 	./bin/kanta serve
 
-download: $(DATASET_ARCHIVE)   ## Download the dataset archive; does nothing once it's complete
+download: download-galaxy download-freemidis   ## Download everything; finished downloads are skipped
+
+download-galaxy: $(DATASET_ARCHIVE)   ## Download the Galaxy dataset archive
 	@echo "Dataset archive is ready: $(DATASET_ARCHIVE)"
 
 # The download goes to a .part file that is renamed only when complete, so a
@@ -64,10 +74,30 @@ $(DATASET_ARCHIVE):
 	$(KEEP_AWAKE) curl -fL --retry 5 -C - -o "$@.part" "$(DATASET_URL)"
 	mv "$@.part" "$@"
 
-import: $(IMPORT_DONE)   ## Import songs from the archive once; delete import.done to import again
+download-freemidis: $(FREEMIDIS_DOWNLOADED)   ## Download the freemidis.net pages in FREEMIDIS_PAGES
+	@echo "freemidis.net pages are ready: $(FREEMIDIS_PAGES)"
+
+# The downloader skips songs it already has, so an interrupted run resumes.
+# The marker is written only when a run gets through the whole page.
+$(FREEMIDIS_DIR)/%/download.done: | bin/kanta
+	$(KEEP_AWAKE) ./bin/kanta freemidis -out "$(FREEMIDIS_DIR)" "$*"
+	touch "$@"
+
+import: import-galaxy import-freemidis   ## Import everything downloaded; finished imports are skipped
+
+import-galaxy: $(IMPORT_DONE)   ## Import the Galaxy archive once; delete import.done to import again
 	@echo "Import is done ($(IMPORT_DONE) exists). Delete it to import again."
 
 # Order-only prerequisites: a newer archive or binary doesn't trigger a new import.
 $(IMPORT_DONE): | $(DATASET_ARCHIVE) bin/kanta
 	set -o pipefail; $(KEEP_AWAKE) ./bin/kanta ingest < "$(DATASET_ARCHIVE)" 2>&1 | tee import.log
+	touch "$@"
+
+import-freemidis: $(FREEMIDIS_IMPORTED)   ## Import the freemidis.net pages in FREEMIDIS_PAGES
+	@echo "freemidis.net pages are imported: $(FREEMIDIS_PAGES)"
+
+# A page downloaded again after its import is imported again; songs already
+# in the catalog are updated, not duplicated.
+$(FREEMIDIS_DIR)/%/import.done: $(FREEMIDIS_DIR)/%/download.done | bin/kanta
+	set -o pipefail; ./bin/kanta ingest -dir "$(FREEMIDIS_DIR)/$*" 2>&1 | tee -a import.log
 	touch "$@"

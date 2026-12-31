@@ -8,3 +8,4 @@ coverage.out
 bin/
 .env
 import.done
+__pycache__/

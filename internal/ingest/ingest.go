@@ -35,8 +35,9 @@ const (
 	batchSize     = 500
 )
 
-// metadataFiles are the dataset files worth keeping for song titles and artists.
-var metadataFiles = []string{"karaoke_midis_data", "lyrics_midis", "genres_data"}
+// metadataFiles are the files worth keeping for song titles and artists: the
+// dataset's, then the ones `kanta freemidis` writes. Later files win.
+var metadataFiles = []string{"karaoke_midis_data", "lyrics_midis", "genres_data", "kanta_songs"}
 
 var hexName = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
