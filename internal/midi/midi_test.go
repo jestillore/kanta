@@ -357,3 +357,29 @@ func TestExtractLyricsIgnoresOtherTextForEncoding(t *testing.T) {
 		t.Fatalf("lyrics = %+v", l)
 	}
 }
+
+// Some karaoke files write "_" where the words have a space.
+func TestExtractLyricsTurnsUnderscoresIntoSpaces(t *testing.T) {
+	w := NewWriter(480)
+	tr := w.Track()
+	// Seen in real files: "_" alone, "_ " and long runs used as separators.
+	for i, s := range []string{"Love_", "of ", "my ", "life", "_you've ", "hurt ", "_", " me", "_ ", "now", "______", "and_ _then"} {
+		tr.Meta(uint32(i)*240, MetaLyric, []byte(s))
+	}
+	w.Add(tr)
+	f, err := Parse(w.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, ok := ExtractLyrics(f)
+	if !ok {
+		t.Fatal("no lyrics")
+	}
+	var text string
+	for _, s := range l.Lines[0].Syllables {
+		text += s.Text
+	}
+	if text != "Love of my life you've hurt me now and then" {
+		t.Errorf("lyrics = %q", text)
+	}
+}

@@ -1,6 +1,7 @@
 package midi
 
 import (
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -174,15 +175,31 @@ func (b *lineBuilder) add(s Syllable) {
 			return
 		}
 	}
+	if lastEndsWithSpace(b) {
+		// One space between words, even when both syllables bring one.
+		s.Text = strings.TrimLeft(s.Text, " ")
+		if s.Text == "" {
+			return
+		}
+	}
 	b.cur.Syllables = append(b.cur.Syllables, s)
 	b.chars += utf8.RuneCountInString(s.Text)
+}
+
+// underscores matches "_" and the spaces around it: some files write "_"
+// where the words have a space, alone, next to a space, or in long runs.
+var underscores = regexp.MustCompile(`[ _]*_[ _]*`)
+
+// cleanLyric drops NUL padding and turns underscores into one space.
+func cleanLyric(s string) string {
+	return underscores.ReplaceAllString(strings.ReplaceAll(s, "\x00", ""), " ")
 }
 
 func buildLines(f *File, events []MetaEvent, decode decoder) []Line {
 	b := &lineBuilder{}
 	var lastMs int64 = -1
 	for _, e := range events {
-		text := strings.ReplaceAll(decode(e.Data), "\x00", "")
+		text := cleanLyric(decode(e.Data))
 		ms := f.TickToMs(e.Tick)
 
 		// Leading markers: "\" starts a verse, "/" or a newline starts a line.
