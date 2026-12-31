@@ -1,1 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1E1033"/><text x="32" y="46" text-anchor="middle" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="40" fill="#FFB627">K</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- The wordmark's idea in one letter: a K caught mid-wipe, sung in marigold, still to sing in cream. -->
+  <title>Kanta</title>
+  <defs>
+    <clipPath id="sung"><rect width="37" height="64"/></clipPath>
+    <path id="k" d="M15 12h11v16.5L39 12h13.5L37.2 30.4 53 52H39.6L29.4 37.4 26 41.3V52H15z"/>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#1E1033"/>
+  <g transform="translate(-2 0)">
+    <use href="#k" fill="#FFF6E0"/>
+    <use href="#k" fill="#FFB627" clip-path="url(#sung)"/>
+  </g>
+</svg>
