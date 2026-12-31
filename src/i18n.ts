@@ -68,6 +68,7 @@ const en = {
     exitFullscreen: "Exit full screen",
     pause: "Pause",
     resume: "Resume",
+    paused: "Paused",
     skip: "Skip song",
     skipped: "Skipped {{title}}",
     songFailed: "Couldn't play {{title}}. Skipping it.",

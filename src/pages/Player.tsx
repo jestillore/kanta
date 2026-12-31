@@ -126,7 +126,6 @@ function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
   const [starting, setStarting] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [singing, setSinging] = useState<Singing | null>(null);
-  const [pausedFor, setPausedFor] = useState<number | null>(null);
   const [fullscreen, setFullscreen] = useState(!!document.fullscreenElement);
   const [style, setStyle] = useState<LyricsStyle>(lyricsStyle);
   const [scoresOn, setScoresOn] = useState(scoring);
@@ -200,7 +199,12 @@ function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
           : { kind: "intro", entry: current },
     [ready, current, singing, score],
   );
-  const paused = pausedFor !== null && pausedFor === currentId;
+  // Paused is session state: a phone or this screen can pause, and everyone sees it.
+  const paused = !!state?.paused && !!current;
+  const singingNow = phase.kind === "singing";
+  useEffect(() => {
+    if (singingNow) engine.setPaused(paused);
+  }, [singingNow, paused, currentId]);
 
   useEffect(() => {
     nowPlayingId.current = currentId;
@@ -266,8 +270,9 @@ function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
   }, [current, scoredEntry, finish, t]);
 
   const togglePause = useCallback(() => {
-    if (phase.kind === "singing") setPausedFor(engine.togglePause() ? phase.entry.id : null);
-  }, [phase]);
+    if (phase.kind !== "singing") return;
+    api.setPaused(code, phase.entry.id, !paused).then(apply, (e) => toast.error(e instanceof Error ? e.message : String(e)));
+  }, [phase, paused, code, apply]);
 
   const toggleFullscreen = useCallback(() => {
     if (document.fullscreenElement) document.exitFullscreen();
@@ -323,7 +328,10 @@ function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
         <ConnectionBadge connection={connection} className="shrink-0" />
       </header>
 
-      <section className="flex flex-1 items-center justify-center" aria-label={t("player.nowPlaying") ?? undefined}>
+      <section className="relative flex flex-1 items-center justify-center" aria-label={t("player.nowPlaying") ?? undefined}>
+        <p role="status" className={cn("absolute top-[2vh] rounded-full bg-marigold px-[1.6vw] py-[0.6vh] font-display text-[1.6vw] font-bold text-velvet", !(paused && singingNow) && "sr-only")}>
+          {paused && singingNow ? t("player.paused") : ""}
+        </p>
         {!ready ? (
           <StartCard
             starting={starting}

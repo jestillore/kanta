@@ -10,7 +10,7 @@ const engine = vi.hoisted(() => ({
   start: vi.fn(async () => {}),
   play: vi.fn(async () => {}),
   stop: vi.fn(),
-  togglePause: vi.fn(() => false),
+  setPaused: vi.fn(),
   paused: false,
   timeMs: 0,
   durationMs: 0,
@@ -28,6 +28,7 @@ const live = vi.hoisted(() => ({ value: { state: null as SessionState | null, co
 vi.mock("@/lib/live", () => ({ useLiveSession: () => live.value }));
 
 const api = vi.hoisted(() => ({
+  setPaused: vi.fn(),
   player: vi.fn(),
   midi: vi.fn(),
   lyrics: vi.fn(),
@@ -46,6 +47,7 @@ const playing: SessionState = {
   version: 1,
   nowPlaying: { id: 7, singer: "Ann", song: { id: 3, title: "Row", artist: "", durationMs: 1000 } },
   queue: [],
+  paused: false,
 };
 const lyrics = { source: "kar", durationMs: 1000, lines: [] };
 
@@ -203,5 +205,54 @@ describe("Player scores", () => {
     await singToTheEnd();
     expect(api.finish).toHaveBeenCalledWith("K2M9P4", 7, false);
     expect(screen.queryByTestId("score")).not.toBeInTheDocument();
+  });
+});
+
+describe("Player pause", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    Object.values(engine).forEach((v) => typeof v === "function" && "mockClear" in v && v.mockClear());
+    Object.values(api).forEach((f) => f.mockReset());
+    api.player.mockResolvedValue("http://192.168.1.2:8080/join/K2M9P4");
+    api.midi.mockResolvedValue(new ArrayBuffer(8));
+    api.lyrics.mockResolvedValue(lyrics);
+    api.finish.mockReturnValue(new Promise(() => {}));
+    api.setPaused.mockReturnValue(new Promise(() => {}));
+    live.value = { state: playing, connection: "live", notFound: false, apply: vi.fn() };
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  const rerenderWith = (rerender: (ui: React.ReactNode) => void, state: SessionState) => {
+    live.value = { ...live.value, state };
+    rerender(
+      <MemoryRouter initialEntries={["/play/K2M9P4"]}>
+        <Routes>
+          <Route path="/play/:code" element={<Player />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  };
+
+  // Phones pause the song through the session; the player follows it.
+  it("pauses and resumes when the session says so", async () => {
+    const { rerender } = await renderPlayer();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    rerenderWith(rerender, { ...playing, version: 2, paused: true });
+    expect(engine.setPaused).toHaveBeenLastCalledWith(true);
+    expect(screen.getByText("Paused")).toBeInTheDocument();
+    rerenderWith(rerender, { ...playing, version: 3, paused: false });
+    expect(engine.setPaused).toHaveBeenLastCalledWith(false);
+  });
+
+  it("asks the session to pause, so every phone sees it", async () => {
+    await renderPlayer();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: " " }));
+    });
+    expect(api.setPaused).toHaveBeenCalledWith("K2M9P4", 7, true);
   });
 });

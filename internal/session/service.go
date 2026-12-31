@@ -139,7 +139,7 @@ func (s *Service) view(ctx context.Context, d *Data) (State, error) {
 		return State{}, err
 	}
 
-	st := State{Code: d.Session.Code, Version: d.Session.Version, Queue: []EntryView{}}
+	st := State{Code: d.Session.Code, Version: d.Session.Version, Paused: d.Session.Paused, Queue: []EntryView{}}
 	for _, e := range d.Entries {
 		song, ok := songs[e.SongID]
 		if !ok {
@@ -170,10 +170,15 @@ func (s *Service) update(ctx context.Context, code string, fn func(*Data) error)
 
 func (s *Service) change(ctx context.Context, code string, fn func(*Data) error) (State, *Data, error) {
 	d, err := s.store.Update(ctx, code, func(d *Data) error {
+		before := playingID(d)
 		if err := fn(d); err != nil {
 			return err
 		}
 		promote(d)
+		if playingID(d) != before {
+			// A new song starts unpaused.
+			d.Session.Paused = false
+		}
 		return nil
 	})
 	if err != nil {
@@ -185,6 +190,16 @@ func (s *Service) change(ctx context.Context, code string, fn func(*Data) error)
 	}
 	st, err := s.view(ctx, d)
 	return st, d, err
+}
+
+// playingID is the id of the entry playing now, or 0.
+func playingID(d *Data) uint64 {
+	for _, e := range d.Entries {
+		if e.Status == StatusPlaying {
+			return e.ID
+		}
+	}
+	return 0
 }
 
 // promote marks the first queued entry as playing when nothing plays, and
@@ -326,6 +341,44 @@ func (s *Service) Finish(ctx context.Context, code string, entryID uint64, skipp
 		}
 		return nil
 	})
+}
+
+// Skip ends the playing entry and starts the next one. Anyone in the session
+// may skip. Like Finish, it only acts when entryID is still playing, so two
+// phones pressing skip at once skip one song.
+func (s *Service) Skip(ctx context.Context, code string, entryID uint64, caller Caller) (State, error) {
+	if !validClient(caller) {
+		return State{}, httpx.BadRequestError{Reason: "missing client id"}
+	}
+	return s.update(ctx, code, func(d *Data) error {
+		for i, e := range d.Entries {
+			if e.ID == entryID && e.Status == StatusPlaying {
+				d.Entries[i].Status = StatusSkipped
+				return nil
+			}
+		}
+		return nil
+	})
+}
+
+// SetPaused pauses or resumes the playing entry, for everyone: the player
+// follows it and every phone shows it. Anyone in the session may do it. A
+// press for an entry that is no longer playing does nothing.
+func (s *Service) SetPaused(ctx context.Context, code string, entryID uint64, paused bool, caller Caller) (State, error) {
+	if !validClient(caller) {
+		return State{}, httpx.BadRequestError{Reason: "missing client id"}
+	}
+	return s.update(ctx, code, func(d *Data) error {
+		if playingID(d) == entryID {
+			d.Session.Paused = paused
+		}
+		return nil
+	})
+}
+
+// validClient reports whether the caller is a joiner with a client id, or the player.
+func validClient(c Caller) bool {
+	return c.PlayerToken != "" || (len(c.ClientID) >= 16 && len(c.ClientID) <= 128)
 }
 
 // Move puts a queued entry at a new index in the queue (0 = next up). Only

@@ -271,3 +271,56 @@ func TestDeletedSongShowsAsRemoved(t *testing.T) {
 		t.Errorf("queue = %+v", st.Queue)
 	}
 }
+
+// Anyone in the session can skip the song playing now, not only the player.
+func TestAnyoneCanSkipTheCurrentSong(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	first := f.add(t, f.songIDs[0], "Ann", alice)
+	second := f.add(t, f.songIDs[1], "Ann", alice)
+
+	st, err := f.svc.Skip(ctx, f.code, first, Caller{ClientID: bob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.NowPlaying == nil || st.NowPlaying.ID != second {
+		t.Fatalf("now playing = %+v, want entry %d", st.NowPlaying, second)
+	}
+	// Two phones pressing skip at once skip one song, not two.
+	st, err = f.svc.Skip(ctx, f.code, first, Caller{ClientID: alice})
+	if err != nil || st.NowPlaying == nil || st.NowPlaying.ID != second {
+		t.Errorf("second skip of the same song: %+v, %v", st.NowPlaying, err)
+	}
+	if _, err := f.svc.Skip(ctx, f.code, second, Caller{}); !errors.As(err, new(httpx.BadRequestError)) {
+		t.Errorf("skip without a client id: err = %v", err)
+	}
+}
+
+// Pausing is part of the session, so every phone shows it and the player
+// follows it. The next song starts unpaused.
+func TestPauseIsSharedAndEndsWithTheSong(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	first := f.add(t, f.songIDs[0], "Ann", alice)
+	second := f.add(t, f.songIDs[1], "Ann", alice)
+
+	st, err := f.svc.SetPaused(ctx, f.code, first, true, Caller{ClientID: bob})
+	if err != nil || !st.Paused {
+		t.Fatalf("pause: paused = %v, %v", st.Paused, err)
+	}
+	if st, _ := f.svc.State(ctx, f.code); !st.Paused {
+		t.Error("the session doesn't stay paused")
+	}
+	// A press meant for a song that's no longer playing does nothing.
+	if st, _ := f.svc.SetPaused(ctx, f.code, second, false, Caller{ClientID: bob}); !st.Paused {
+		t.Error("a stale resume changed the song playing now")
+	}
+
+	st, err = f.svc.Finish(ctx, f.code, first, false, Caller{PlayerToken: f.token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.NowPlaying == nil || st.NowPlaying.ID != second || st.Paused {
+		t.Errorf("next song: now playing %+v, paused %v", st.NowPlaying, st.Paused)
+	}
+}

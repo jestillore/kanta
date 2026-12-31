@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionState } from "./api";
 import { useLiveSession } from "./live";
 
-const state = (version: number): SessionState => ({ code: "K2M9P4", version, nowPlaying: null, queue: [] });
+const state = (version: number): SessionState => ({ code: "K2M9P4", version, nowPlaying: null, queue: [], paused: false });
 
 /** A WebSocket stand-in the test drives by hand. */
 class FakeSocket {

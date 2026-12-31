@@ -74,11 +74,11 @@ export class KaraokeEngine {
     this.seq?.pause();
   }
 
-  togglePause(): boolean {
-    if (!this.seq) return false;
-    if (this.seq.paused) this.seq.play();
-    else this.seq.pause();
-    return this.seq.paused;
+  /** Pauses or resumes the song playing now. */
+  setPaused(paused: boolean) {
+    if (!this.seq || this.seq.paused === paused) return;
+    if (paused) this.seq.pause();
+    else this.seq.play();
   }
 
   get paused() {

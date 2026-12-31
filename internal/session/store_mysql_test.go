@@ -115,3 +115,35 @@ func TestMySQLStoreConcurrentAdds(t *testing.T) {
 		t.Errorf("version=%d queue=%d playing=%v, want %d, %d, true", st.Version, len(st.Queue), st.NowPlaying != nil, n, n-1)
 	}
 }
+
+func TestMySQLStoreKeepsPause(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newMySQLService(t)
+	created, err := svc.Create(ctx, "http://x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, first, err := svc.Add(ctx, created.Code, 1, "Singer", Caller{ClientID: alice})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.Add(ctx, created.Code, 2, "Singer", Caller{ClientID: alice}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetPaused(ctx, created.Code, first, true, Caller{ClientID: bob}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := svc.State(ctx, created.Code); !st.Paused {
+		t.Error("pause wasn't saved")
+	}
+	st, err := svc.Skip(ctx, created.Code, first, Caller{ClientID: bob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := svc.State(ctx, created.Code); st.Paused {
+		t.Error("the next song starts paused")
+	}
+	if st.NowPlaying == nil || st.NowPlaying.Song.ID != 2 {
+		t.Errorf("now playing = %+v", st.NowPlaying)
+	}
+}

@@ -21,8 +21,10 @@ type Session struct {
 	Code            string `gorm:"size:8;not null;uniqueIndex"`
 	PlayerTokenHash string `gorm:"size:64;not null"`
 	Version         int64  `gorm:"not null"`
-	CreatedAt       time.Time
-	UpdatedAt       time.Time `gorm:"index"`
+	// Paused is set by whoever pauses the song playing now; the next song starts unpaused.
+	Paused    bool `gorm:"not null;default:false"`
+	CreatedAt time.Time
+	UpdatedAt time.Time `gorm:"index"`
 }
 
 // Entry is one song in a session's queue.
@@ -68,10 +70,12 @@ type EntryView struct {
 
 // State is everything a client shows about a session.
 type State struct {
-	Code       string      `json:"code"`
-	Version    int64       `json:"version"`
-	NowPlaying *EntryView  `json:"nowPlaying"`
-	Queue      []EntryView `json:"queue"`
+	Code       string     `json:"code"`
+	Version    int64      `json:"version"`
+	NowPlaying *EntryView `json:"nowPlaying"`
+	// Paused is true while the song playing now is paused.
+	Paused bool        `json:"paused"`
+	Queue  []EntryView `json:"queue"`
 }
 
 // Created is returned once, to the computer that starts a session.

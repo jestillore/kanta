@@ -65,7 +65,10 @@ APP_COMPOSE := docker compose -f docker-compose.yml -f docker-compose.app.yml
 # The app and the tunnel are separate, so updating the app (make run again)
 # leaves the tunnel connected: only the app restarts, in a few seconds.
 run:                 ## Build and start the app (with MySQL and Redis) in the background; run again to update it
-	$(APP_COMPOSE) up -d --build --wait app
+	$(APP_COMPOSE) build app
+	@# The new version updates the tables first, while the running one keeps serving.
+	$(APP_COMPOSE) run --rm app migrate
+	$(APP_COMPOSE) up -d --wait app
 	@echo "Kanta is running: http://localhost:8080 (make logs to follow it, make tunnel to put it online)"
 
 tunnel:              ## Start the Cloudflare tunnel in the background; it keeps running while the app updates

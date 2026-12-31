@@ -1,4 +1,4 @@
-import { ArrowUpToLine, Plus, Search, Trash2 } from "lucide-react";
+import { ArrowUpToLine, Pause, Play, Plus, Search, SkipForward, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
@@ -91,7 +91,7 @@ export default function Remote() {
         </div>
       </header>
 
-      <NowPlaying state={state} />
+      <NowPlaying state={state} code={code} onState={apply} />
 
       <div className="mt-4 flex items-center justify-between text-sm text-haze">
         <span>{name ? t("remote.singingAs", { name }) : ""}</span>
@@ -137,19 +137,49 @@ export default function Remote() {
   );
 }
 
-function NowPlaying({ state }: { state: SessionState | null }) {
+/** The song playing now, with pause and skip for everyone in the session. */
+function NowPlaying({ state, code, onState }: { state: SessionState | null; code: string; onState: (s: SessionState) => void }) {
   const { t } = useTranslation();
   const np = state?.nowPlaying;
+  const paused = !!state?.paused;
+  const [busy, setBusy] = useState(false);
+  const run = async (action: () => Promise<SessionState>, done?: string) => {
+    setBusy(true);
+    try {
+      onState(await action());
+      if (done) toast(done);
+    } catch (e) {
+      toast.error(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <section aria-label={t("remote.nowPlaying")} className="mt-5 rounded-2xl bg-curtain p-4">
       {np ? (
         <>
-          <p className="text-sm text-haze">{t("remote.nowPlaying")}</p>
+          <p className={cn("text-sm", paused ? "font-bold text-marigold" : "text-haze")}>{paused ? t("player.paused") : t("remote.nowPlaying")}</p>
           <p className="mt-1 truncate font-display text-xl font-bold">{np.song.title}</p>
           <p className="truncate text-haze">
             {np.song.artist && `${t("player.by", { artist: np.song.artist })}, `}
             <span className="text-teal">{t("player.sungBy", { singer: np.singer })}</span>
           </p>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <Button variant="secondary" size="lg" className="h-12 text-base" disabled={busy} onClick={() => run(() => api.setPaused(code, np.id, !paused))}>
+              {paused ? <Play aria-hidden /> : <Pause aria-hidden />}
+              {paused ? t("player.resume") : t("player.pause")}
+            </Button>
+            <Button
+              variant="secondary"
+              size="lg"
+              className="h-12 text-base"
+              disabled={busy}
+              onClick={() => run(() => api.skip(code, np.id), t("player.skipped", { title: np.song.title }))}
+            >
+              <SkipForward aria-hidden />
+              {t("player.skip")}
+            </Button>
+          </div>
         </>
       ) : (
         <p className="text-haze">{t("remote.nothingPlaying")}</p>

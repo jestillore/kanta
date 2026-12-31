@@ -19,6 +19,8 @@ export type SessionState = {
   version: number;
   nowPlaying: Entry | null;
   queue: Entry[];
+  /** True while the song playing now is paused; anyone in the session can pause it. */
+  paused: boolean;
 };
 
 export type Created = { code: string; playerToken: string; joinUrl: string };
@@ -93,6 +95,10 @@ export const api = {
   remove: (code: string, entryId: number) => request<SessionState>("DELETE", `/api/sessions/${enc(code)}/queue/${entryId}`, { code }),
   move: (code: string, entryId: number, index: number) =>
     request<SessionState>("POST", `/api/sessions/${enc(code)}/queue/${entryId}/move`, { body: { index }, code }),
+  /** Skips the song playing now; anyone in the session can. */
+  skip: (code: string, entryId: number) => request<SessionState>("POST", `/api/sessions/${enc(code)}/queue/${entryId}/skip`, { code }),
+  setPaused: (code: string, entryId: number, paused: boolean) =>
+    request<SessionState>("POST", `/api/sessions/${enc(code)}/queue/${entryId}/pause`, { body: { paused }, code }),
   finish: (code: string, entryId: number, skipped: boolean) =>
     request<SessionState>("POST", `/api/sessions/${enc(code)}/queue/${entryId}/finish`, { body: { skipped }, code }),
   midi: async (songId: number) => {

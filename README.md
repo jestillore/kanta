@@ -50,7 +50,8 @@ until it answers. `make tunnel` starts a Cloudflare tunnel next to it, which put
 at `https://kanta.estillore.dev`: phones join there, so guests don't need to be on your Wi-Fi, and the
 in-app camera scanner works (it needs https).
 
-To update, pull and run `make run` again. Only the app's container is replaced; the tunnel stays
+To update, pull and run `make run` again. It builds the new version and lets it update the database
+tables first, while the old one keeps serving. Then only the app's container is replaced; the tunnel stays
 connected, so the site is down for about a second while the new container starts, and phones
 reconnect by themselves. `make logs` follows the app and the tunnel, and `make stop` stops both
 (MySQL and Redis keep running). Everything restarts with Docker, for example after a reboot.

@@ -78,6 +78,7 @@ func (s *MySQLStore) Update(ctx context.Context, code string, fn func(*Data) err
 		d.Session.Version++
 		if err := tx.Model(&d.Session).Updates(map[string]any{
 			"version":    d.Session.Version,
+			"paused":     d.Session.Paused,
 			"updated_at": time.Now(),
 		}).Error; err != nil {
 			return err

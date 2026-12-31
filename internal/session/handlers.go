@@ -60,6 +60,8 @@ func (h *Handlers) Mount(r gin.IRouter) {
 	g.DELETE("/queue/:entry", h.remove)
 	g.POST("/queue/:entry/move", h.move)
 	g.POST("/queue/:entry/finish", h.finish)
+	g.POST("/queue/:entry/skip", h.skip)
+	g.POST("/queue/:entry/pause", h.pause)
 }
 
 type codeKey struct{}
@@ -320,6 +322,40 @@ func (h *Handlers) remove(c *gin.Context) {
 		return
 	}
 	st, err := h.svc.Remove(c.Request.Context(), codeFrom(c), id, callerFrom(c))
+	if err != nil {
+		httpx.FromError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, st)
+}
+
+func (h *Handlers) skip(c *gin.Context) {
+	id, ok := entryID(c)
+	if !ok {
+		return
+	}
+	st, err := h.svc.Skip(c.Request.Context(), codeFrom(c), id, callerFrom(c))
+	if err != nil {
+		httpx.FromError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, st)
+}
+
+type pauseRequest struct {
+	Paused bool `json:"paused"`
+}
+
+func (h *Handlers) pause(c *gin.Context) {
+	id, ok := entryID(c)
+	if !ok {
+		return
+	}
+	var req pauseRequest
+	if !httpx.BindJSON(c, &req) {
+		return
+	}
+	st, err := h.svc.SetPaused(c.Request.Context(), codeFrom(c), id, req.Paused, callerFrom(c))
 	if err != nil {
 		httpx.FromError(c, err)
 		return
