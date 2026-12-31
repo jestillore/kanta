@@ -9,6 +9,7 @@ import { LyricsStage } from "@/components/LyricsStage";
 import { Wordmark } from "@/components/Wordmark";
 import { Button } from "@/components/ui/button";
 import { api, ApiError, normalizeCode, type Entry, type Lyrics } from "@/lib/api";
+import { lyricsStyle, setLyricsStyle, type LyricsStyle } from "@/lib/identity";
 import { useLiveSession } from "@/lib/live";
 import { retryWhile } from "@/lib/retry";
 import { EngineError, KaraokeEngine } from "@/lib/synth";
@@ -115,6 +116,7 @@ function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
   const [singing, setSinging] = useState<Singing | null>(null);
   const [pausedFor, setPausedFor] = useState<number | null>(null);
   const [fullscreen, setFullscreen] = useState(!!document.fullscreenElement);
+  const [style, setStyle] = useState<LyricsStyle>(lyricsStyle);
   const finishing = useRef<number | null>(null);
   const nowPlayingId = useRef<number | undefined>(undefined);
 
@@ -279,7 +281,19 @@ function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
 
       <section className="flex flex-1 items-center justify-center" aria-label={t("player.nowPlaying") ?? undefined}>
         {!ready ? (
-          <StartCard starting={starting} error={startError} onStart={start} joinUrl={joinUrl} joinHost={joinHost} code={code} />
+          <StartCard
+            starting={starting}
+            error={startError}
+            onStart={start}
+            style={style}
+            onStyle={(s) => {
+              setStyle(s);
+              setLyricsStyle(s);
+            }}
+            joinUrl={joinUrl}
+            joinHost={joinHost}
+            code={code}
+          />
         ) : phase.kind === "idle" ? (
           <JoinCard joinUrl={joinUrl} joinHost={joinHost} code={code} big />
         ) : phase.kind === "intro" ? (
@@ -292,7 +306,7 @@ function Stage({ code, joinUrl }: { code: string; joinUrl: string }) {
             {phase.entry.song.artist && <p className="text-[1.8vw] text-haze">{t("player.by", { artist: phase.entry.song.artist })}</p>}
           </div>
         ) : (
-          <LyricsStage lyrics={phase.lyrics} timeMs={timeMs} />
+          <LyricsStage lyrics={phase.lyrics} timeMs={timeMs} style={style} />
         )}
       </section>
 
@@ -372,6 +386,8 @@ function StartCard({
   starting,
   error,
   onStart,
+  style,
+  onStyle,
   joinUrl,
   joinHost,
   code,
@@ -379,6 +395,8 @@ function StartCard({
   starting: string | null;
   error: string | null;
   onStart: () => void;
+  style: LyricsStyle;
+  onStyle: (style: LyricsStyle) => void;
   joinUrl: string;
   joinHost: string;
   code: string;
@@ -389,6 +407,21 @@ function StartCard({
       <div>
         <h1 className="font-display text-[4vw] font-extrabold leading-none tracking-tight">{t("player.startTitle")}</h1>
         <p className="mt-[2vh] max-w-[40ch] text-[1.5vw] text-haze">{t("player.startHint")}</p>
+        <fieldset className="mt-[4vh]">
+          <legend className="text-[1.3vw] font-bold">{t("player.styleTitle")}</legend>
+          <div className="mt-[1.2vh] grid max-w-[46vw] grid-cols-2 gap-[1vw]">
+            {(["rolling", "twoLine"] as const).map((s) => (
+              <label
+                key={s}
+                className="cursor-pointer rounded-xl border-2 border-curtain-2 p-[1vw] has-checked:border-marigold has-checked:bg-curtain has-focus-visible:ring-3 has-focus-visible:ring-ring"
+              >
+                <input type="radio" name="lyrics-style" value={s} checked={style === s} onChange={() => onStyle(s)} className="sr-only" />
+                <span className="block font-display text-[1.4vw] font-bold">{t(`player.style.${s}`)}</span>
+                <span className="mt-[0.4vh] block text-[1.1vw] text-haze">{t(`player.style.${s}Hint`)}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
         <Button size="lg" className={cn("mt-[4vh] h-auto px-[2.5vw] py-[1.6vh] text-[1.6vw] font-bold")} onClick={onStart} disabled={!!starting}>
           <Play aria-hidden className="size-[1.6vw]!" />
           {starting === "worklet" ? t("player.loadingWorklet") : starting === "soundfont" ? t("player.loadingSoundfont") : t("player.startButton")}

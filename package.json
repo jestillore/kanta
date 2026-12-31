@@ -13,6 +13,7 @@
   "dependencies": {
     "@fontsource-variable/atkinson-hyperlegible-next": "^6.0.1",
     "@fontsource-variable/bricolage-grotesque": "^6.0.3",
+    "@fontsource/roboto": "^6.0.1",
     "@tailwindcss/vite": "^4.3.5",
     "@yudiel/react-qr-scanner": "^2.6.0",
     "class-variance-authority": "^0.7.1",

@@ -3,6 +3,7 @@
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/bricolage-grotesque";
 @import "@fontsource-variable/atkinson-hyperlegible-next";
+@import "@fontsource/roboto/700.css";
 
 /*
  * Kanta: a karaoke room, not a dashboard. One dark theme.
@@ -23,6 +24,8 @@
   --color-haze: #a99bc4;
 
   --font-display: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  /* Lyrics: Roboto 700, the only weight loaded. */
+  --font-lyrics: "Roboto", ui-sans-serif, system-ui, sans-serif;
 }
 
 @theme inline {

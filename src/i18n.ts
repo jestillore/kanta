@@ -28,6 +28,13 @@ const en = {
     startTitle: "Ready when you are",
     startHint: "Browsers only play sound after a click. Start the player, then make it full screen.",
     startButton: "Start the player",
+    styleTitle: "Lyrics",
+    style: {
+      rolling: "Rolling",
+      rollingHint: "Three lines that move up as the song goes on. The line being sung is the biggest.",
+      twoLine: "Two lines",
+      twoLineHint: "Two lines of the same size. While you sing one, the line you just sang changes to the next one.",
+    },
     loadingWorklet: "Warming up the synthesiser…",
     loadingSoundfont: "Loading instruments…",
     insecure: "Sound only works when this page is opened as localhost or over https. Open the player on the computer itself at http://localhost:8080.",

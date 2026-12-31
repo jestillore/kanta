@@ -72,3 +72,15 @@ export function rememberEntry(code: string, id: number) {
   // Keep the list short; old entries are long gone from the queue.
   write(keyMine(code), JSON.stringify([...ids].slice(-100)));
 }
+
+/** How the player shows lyrics: three rolling lines, or two lines of one size. */
+export type LyricsStyle = "rolling" | "twoLine";
+const KEY_LYRICS_STYLE = "kanta.lyricsStyle";
+
+export function lyricsStyle(): LyricsStyle {
+  return read(KEY_LYRICS_STYLE) === "twoLine" ? "twoLine" : "rolling";
+}
+
+export function setLyricsStyle(style: LyricsStyle) {
+  write(KEY_LYRICS_STYLE, style);
+}

@@ -42,4 +42,45 @@ describe("LyricsStage", () => {
     expect(row).toHaveAttribute("data-slot", "current");
     expect(screen.getByText("Can't you see").closest("[data-row]")).toHaveAttribute("data-slot", "next");
   });
+
+  describe("two lines", () => {
+    const four: Lyrics = { ...lyrics, lines: [...lyrics.lines, { s: [{ t: 9000, text: "Bring it back" }] }] };
+    const place = (text: string) => screen.getByText(text).closest("[data-row]")?.getAttribute("data-place");
+    const wait = () => act(() => new Promise((r) => setTimeout(r, 50)));
+
+    it("shows the sung line and the next one at the same size", () => {
+      render(<LyricsStage lyrics={four} timeMs={() => 1000} style="twoLine" />);
+      expect(place("heart")).toBe("top");
+      expect(place("Love of my life")).toBe("bottom");
+      const rows = document.querySelectorAll("[data-row]");
+      expect(rows).toHaveLength(2);
+      expect(rows[0].className).toBe(rows[1].className);
+    });
+
+    // Once singing moves to the bottom line, the top one makes way for the
+    // line after it, and the bottom line stays where it is.
+    it("replaces the line that was just sung, keeping the other in place", async () => {
+      let now = 1000;
+      render(<LyricsStage lyrics={four} timeMs={() => now} style="twoLine" />);
+      const bottom = screen.getByText("Love of my life").closest("[data-row]");
+
+      now = 5100;
+      await wait();
+      expect(screen.queryByText("heart")).toBeNull();
+      expect(place("Can't you see")).toBe("top");
+      expect(screen.getByText("Love of my life").closest("[data-row]")).toBe(bottom);
+
+      now = 7100;
+      await wait();
+      expect(place("Can't you see")).toBe("top");
+      expect(place("Bring it back")).toBe("bottom");
+    });
+
+    it("fills only the line being sung", async () => {
+      render(<LyricsStage lyrics={four} timeMs={() => 2000} style="twoLine" />);
+      await wait();
+      expect(screen.getByText("You've").style.getPropertyValue("--p")).toBe("1");
+      expect(screen.getByText("Love of my life").style.getPropertyValue("--p")).toBe("0");
+    });
+  });
 });
