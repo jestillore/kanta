@@ -26,13 +26,16 @@ which is licensed **CC BY-NC-SA 4.0**: non-commercial use only, with attribution
 ## Run it locally
 
 ```sh
-npm install                 # also copies the synth worklet into public/
-make dev-deps               # MySQL 8.4 + Redis in docker compose
+npm install && node scripts/copy-worklet.mjs   # copies the synth's audio worklet into public/
+cp .env.example .env                            # settings for every make target; edit as needed
+make dev-deps                                   # MySQL 8.4 + Redis in docker compose
 make build
-./bin/kanta migrate         # with the env vars below
-./bin/kanta seed            # four public-domain sample songs
-make run                    # http://localhost:8080
+./bin/kanta migrate && ./bin/kanta seed         # tables, and four public-domain sample songs
+make run                                        # http://localhost:8080
 ```
+
+`make` reads `.env` on every run; a variable set in your shell wins over `.env`. The binary itself
+only reads real environment variables, so `./bin/kanta` run on its own needs them exported.
 
 You also need a **soundfont** at `KANTA_SOUNDFONT` (default `./data/soundfont.sf2`), for example
 [GeneralUser GS](https://github.com/mrbumpy409/GeneralUser-GS). The dataset also ships soundfonts in
@@ -64,17 +67,29 @@ server.
 
 ## Import the dataset
 
-The dataset is a single 153.7 GB `.tar.gz`. The importer reads it as a stream and keeps only MIDIs
-with timed lyrics (lyric `FF 05` or KAR text `FF 01` events), plus the dataset's metadata files.
-Only a few GB end up on disk.
+The dataset is a single 153.7 GB `.tar.gz`. The importer keeps only MIDIs with timed lyrics (lyric
+`FF 05` or KAR text `FF 01` events), plus the dataset's metadata files: a few GB end up in
+`KANTA_MEDIA_DIR`.
 
 ```sh
-curl -L https://huggingface.co/datasets/projectlosangeles/Galaxy-MIDI-Dataset/resolve/main/Galaxy-MIDI-Dataset-CC-BY-NC-SA.tar.gz \
-  | ./bin/kanta ingest
-# or from an extracted copy:
-./bin/kanta ingest -dir /path/to/Galaxy-MIDI-Dataset
-# re-apply titles/artists from the saved metadata files only:
-./bin/kanta ingest -metadata-only
+make download   # fetches the archive to data/dataset/; does nothing once it's complete
+make import     # imports it once, logging to import.log; does nothing once import.done exists
+```
+
+- `make download` writes to a `.part` file and renames it only when complete, so an interrupted
+  download is never mistaken for a finished one: run it again and it resumes.
+- `make import` downloads first if needed, and writes `import.done` only when the import succeeds.
+  Delete `import.done` to import again; re-importing updates songs, it never duplicates them.
+- Both keep a Mac awake while they run. Set `DATASET_ARCHIVE` or `IMPORT_DONE` in `.env` to use other paths.
+- Once imported, the archive can be deleted (`rm data/dataset/*.tar.gz`); `make import` keeps
+  skipping as long as `import.done` exists.
+
+Without keeping the archive on disk at all:
+
+```sh
+curl -L <archive URL> | ./bin/kanta ingest
+./bin/kanta ingest -dir /path/to/extracted/Galaxy-MIDI-Dataset   # or from an extracted copy
+./bin/kanta ingest -metadata-only                                # re-apply titles and artists only
 ```
 
 The dataset doesn't document the fields of its JSONL metadata files. The importer matches rows by any

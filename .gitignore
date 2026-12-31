@@ -5,3 +5,6 @@ public/spessasynth_processor.min.js
 data/
 *.log
 coverage.out
+bin/
+.env
+import.done
